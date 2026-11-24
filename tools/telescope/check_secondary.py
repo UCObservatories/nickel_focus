@@ -1,4 +1,3 @@
-#!/usr/bin/env python
 """
 Move the secondary (focus) by a small step and back, timing each part.
 

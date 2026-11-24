@@ -1,4 +1,3 @@
-#!/usr/bin/env python
 """
 Log every broadcast of a set of keywords, then summarize how often each
 arrived.  Read only.  Stop with Ctrl-C, or after --seconds.

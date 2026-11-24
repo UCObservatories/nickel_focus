@@ -1,4 +1,3 @@
-#!/usr/bin/env python
 """
 Take a short exposure, timing each step, and optionally check unrecorded
 exposures and whether the data-acquisition GUI follows setting changes.

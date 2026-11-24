@@ -1,4 +1,3 @@
-#!/usr/bin/env python
 """
 Apply a small, known pointing offset through the guider offsets, using the
 same sequence as the focus GUI (NickelPoco.apply_guider_offset), with its

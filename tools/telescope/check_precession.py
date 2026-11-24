@@ -1,4 +1,3 @@
-#!/usr/bin/env python
 """
 Compare a catalog target's J2000 and apparent coordinates, and (with --go)
 where the telescope ends up when slewed to it as the focus GUI does.
