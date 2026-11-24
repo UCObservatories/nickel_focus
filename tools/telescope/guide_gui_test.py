@@ -90,6 +90,19 @@ STEPS = [
         'Whether a new target clears a Dec offset (POCDERET to 0), as it does an RA offset.',
         'Whether acquiring the same coordinates moves the telescope at all.',
     ]),
+    Step('Offset N and E in quick succession, then S and W', [
+        'Set the offset to 10".  Click N, then E as soon as you can (within about a second, '
+        'well before the first offset settles).  When the telescope has settled, click S then W '
+        'the same way, to return.  Note in the step\'s note roughly how far apart the clicks '
+        'were.',
+    ], [
+        'Whether the GUI and poco queue the second offset (two POCOCMD 1 -> 0 cycles, the second '
+        'starting after the first ends), ignore it (POCRARCT stays 0, or POCOCMD never rises '
+        'again), or apply both at once (POCRARCT and POCDERET change together, one POCOCMD cycle).',
+        'Whether the second click interrupts the first move (POCDERET short of 10", POCOCMD -1, '
+        'or a message in POCMSG/POCMSER).',
+        'That S and W return POCDERET and POCRARCT to 0.',
+    ]),
     Step('Change focus by +5', [
         'In the GUI, set the focus 5 units above its current value.',
     ], [
@@ -97,9 +110,9 @@ STEPS = [
         'The POCSECPA updates, the relock, and how far POCSECPA ends from POCSECPD.',
     ]),
     Step('Change focus back', [
-        'In the GUI, set the focus back to its value before step 9.',
+        'In the GUI, set the focus back to its value before step 10.',
     ], [
-        'As step 9, moving the other way.',
+        'As step 10, moving the other way.',
     ]),
     Step('Focus with the paddle', [
         'Move the focus a little with the hand paddle\'s secondary buttons, then back.',
