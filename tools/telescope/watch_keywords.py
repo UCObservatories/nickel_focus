@@ -16,12 +16,18 @@ Checks (ktl_interface_refactor.md §5.1 and §5.2):
 - What POCGDFIN and POCOT do during a guider offset.
 - What an exposure that fails puts in EXPSTATE and EXPRESULT, if one does.
 
-Keywords are given as SERVICE.KEYWORD (nickelpoco or nscicam).
+Keywords are given as SERVICE.KEYWORD (nickelpoco or nscicam), or as a
+named set of nickelpoco keywords with --set (motion, focus, or all; see
+_keywords.py), or both.  With neither, a default set is watched.  The
+keywords that broadcast continually (the actual position and its errors)
+are recorded but not echoed.  A keyword that can't be subscribed to (e.g. a
+write-only one) is reported, and the rest are still watched.
 """
 import time
 
 import _common
 from _common import log
+import _keywords
 
 DEFAULT = [
     'nickelpoco.POCHEART', 'nickelpoco.POCORAA', 'nickelpoco.POCODECA', 'nickelpoco.POCOT',
@@ -32,14 +38,19 @@ DEFAULT = [
 
 def main():
     p = _common.parser(__doc__)
-    p.add_argument('keywords', nargs='*', default=DEFAULT, help='SERVICE.KEYWORD names.')
+    p.add_argument('keywords', nargs='*', help='SERVICE.KEYWORD names.')
+    p.add_argument('--set', choices=sorted(_keywords.SETS), action='append', default=[],
+                   help='Also watch this named set of nickelpoco keywords (repeatable).')
     p.add_argument('--seconds', type=float, default=None, help='Stop after this long.')
     p.add_argument('--quiet', action='store_true', help='Only print the summary.')
     args = p.parse_args()
     _common.start_log(__file__)
 
+    names = list(args.keywords)
+    for name in args.set:
+        names += [f'nickelpoco.{keyword}' for keyword in _keywords.SETS[name]]
     by_service = {}
-    for item in args.keywords:
+    for item in dict.fromkeys(names or DEFAULT):
         service, _, keyword = item.partition('.')
         by_service.setdefault(service, []).append(keyword)
     unknown = set(by_service) - {'nickelpoco', 'nscicam'}
@@ -49,7 +60,8 @@ def main():
     services = {'nickelpoco': poco, 'nscicam': cam}
 
     recorder = _common.Recorder(
-        [(services[s], names) for s, names in by_service.items()], echo=not args.quiet
+        [(services[s], keywords) for s, keywords in by_service.items()], echo=not args.quiet,
+        mute=[f'nickelpoco.{keyword}' for keyword in _keywords.FREQUENT], tolerant=True
     )
     log.info('Recording; Ctrl-C to stop.')
     try:

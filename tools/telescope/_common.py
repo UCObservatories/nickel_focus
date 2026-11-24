@@ -14,7 +14,7 @@ import sys
 import threading
 import time
 
-from nickel_focus.services import NickelPoco, NSciCam
+from nickel_focus.services import KTLError, NickelPoco, NSciCam
 
 LOG_DIRECTORY = Path(__file__).resolve().parent / 'logs'
 
@@ -108,22 +108,39 @@ class Recorder:
         record from it.
     echo : :obj:`bool`, optional
         Log each value as it arrives.
+    mute : iterable of :obj:`str`, optional
+        Keywords (``'service.KEYWORD'``) recorded but not echoed, e.g. ones
+        that broadcast continually.
+    tolerant : :obj:`bool`, optional
+        Subscribe to each keyword separately, and log any that fail instead
+        of raising.  For a keyword that can't be read (write-only), only the
+        first read fails: it is already monitored, so its broadcasts, if it
+        makes any, are still recorded.
     """
 
-    def __init__(self, subscriptions, echo=True):
+    def __init__(self, subscriptions, echo=True, mute=(), tolerant=False):
         self.echo = echo
+        self.mute = set(mute)
         self.start = time.monotonic()
         self.events = []  # (seconds since start, 'service.KEYWORD', value)
         self._lock = threading.Lock()
         for service, names in subscriptions:
-            service.subscribe(names, self._record)
+            if not tolerant:
+                service.subscribe(names, self._record)
+                continue
+            for name in names:
+                try:
+                    service.subscribe([name], self._record)
+                except KTLError as e:
+                    log.info(f'  {service.service}.{name}: no current value ({e})')
 
     def _record(self, service, keyword, value):
         t = time.monotonic() - self.start
+        name = f'{service}.{keyword}'
         with self._lock:
-            self.events.append((t, f'{service}.{keyword}', value))
-        if self.echo:
-            log.info(f'  [{t:8.3f} s] {service}.{keyword} = {value!r}')
+            self.events.append((t, name, value))
+        if self.echo and name not in self.mute:
+            log.info(f'  [{t:8.3f} s] {name} = {value!r}')
 
     def now(self):
         """Seconds since recording started, on the events' clock."""
@@ -133,6 +150,17 @@ class Recorder:
         """The ``(time, value)`` events of ``keyword`` (``'service.KEYWORD'``) since ``since``."""
         with self._lock:
             return [(t, v) for t, k, v in self.events if k == keyword and t >= since]
+
+    def last_before(self, keyword, when):
+        """The latest value of ``keyword`` recorded before ``when``, or None."""
+        with self._lock:
+            values = [v for t, k, v in self.events if k == keyword and t < when]
+        return values[-1] if values else None
+
+    def keywords(self):
+        """Every keyword (``'service.KEYWORD'``) recorded so far, in order of first arrival."""
+        with self._lock:
+            return list(dict.fromkeys(k for _, k, _ in self.events))
 
     def summary(self):
         """Log, for each keyword, how many values arrived and how often."""
