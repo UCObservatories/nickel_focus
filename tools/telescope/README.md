@@ -30,7 +30,7 @@ changes.
 
 | Script | Does | Checks |
 |---|---|---|
-| `check_precession.py --go` | Slews to the target. | As above. |
+| `check_precession.py --go` | Slews to the target with `slew_to` (`POCRAD`/`POCDECD`); with `--refactor a`, `slew_to_refactor_a` (`POCRAD`/`POCDECD`, completion from `POCOCMD`); with `--refactor b`, `slew_to_refactor_b` (`POCNX*`, then `POCTOTA`). | As above; with `--refactor`, whether the move starts, `POCOCMD`'s start and end, and whether poco's target (`POCRAT`/`POCDECT`) becomes the requested one. Run `watch_keywords --set motion` alongside. |
 | `check_exposure.py --go` | Takes a short exposure (1 s, Fast, 4×4 by default), timing each settings write and each step. `--settings` changes each setting in turn, pausing so you can look at the data-acquisition GUI. `--unrecorded N` takes N exposures with `RECORD = No`. | Exposure completion and `FITSFILE` timing; whether `Start` is seen; write-completion times; whether the data-acquisition GUI follows our settings; scratch naming. |
 | `check_secondary.py --go` | Moves the focus by `--step` (2) and back. | Write completion for `POCSECPD` against the relock. |
 | `check_secondary_unlock.py --go` | Unlocks the secondary alone, then moves the focus by `--step` (5) and back, `--repeat` times, two ways: writing `POCSECPD` alone, and unlocking first (`Focus.set_to`). Finishes with the focus at its starting demand and the secondary locked. | Whether writing the demand alone moves and relocks the secondary; whether poco relocks after an unlock with no demand change; the timings and final position error for each way. |

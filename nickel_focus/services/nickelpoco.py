@@ -2,6 +2,8 @@
 The Nickel telescope's pointing and control service, ``nickelpoco``: pointing,
 tracking, and the secondary mirror (focus).
 """
+import threading
+
 from astropy.coordinates import Angle, SkyCoord
 import numpy as np
 
@@ -55,9 +57,20 @@ class NickelPoco(KTLService):
       there (``-1``).
     - ``POCORAA``/``POCODECA``: the actual RA (hours) and Dec (degrees),
       sexagesimal in ascii.
-    - ``POCORAD``/``POCODECD``: the desired RA and Dec.  Always written as
+    - ``POCRAD``/``POCDECD``: the desired RA and Dec.  Always written as
       binary values, in radians -- the keywords' native unit -- so that how
-      the service would parse an ascii value never matters.
+      the service would parse an ascii value never matters.  (Not
+      ``POCORAD``/``POCODECD``: poco refuses every client write to those.)
+    - ``POCNXRA``/``POCNXDEC``, ``POCNXEPO``, ``POCNXEPT``, ``POCNXNME``:
+      the next target's RA and Dec (radians), epoch (years), epoch type
+      (``0``, Julian FK5), and name.
+    - ``POCTOTA``: writing any value moves the telescope to the target
+      position (``POCRAT``/``POCDECT``).
+    - ``POCRAT``/``POCDECT``: the target RA (hours) and Dec (degrees),
+      sexagesimal in ascii.
+    - ``POCOCMD``: at the commanded position and stable (``0``), not there
+      yet (``1``), or failed to get there (``-1``).  Unlike ``POCOT``, it is
+      ``0`` with a relative offset applied, once the telescope has settled.
     - ``POCSECPA``/``POCSECPD``: the actual and desired secondary-mirror
       (focus) position.
     - ``POCSECLK``: the secondary-mirror lock (``on``/``off``).
@@ -108,6 +121,14 @@ class NickelPoco(KTLService):
         """Whether the secondary mirror is locked (``POCSECLK == on``)."""
         return self.check('POCSECLK', '== on', timeout)
 
+    def not_moving(self, timeout):
+        """
+        Whether the telescope isn't moving to a commanded position
+        (``POCOCMD != 1``): it is settled (``0``) or its last move failed
+        (``-1``).
+        """
+        return self.check('POCOCMD', '!= 1', timeout)
+
     # -- values ----------------------------------------------------------------
 
     def pointing(self):
@@ -122,6 +143,23 @@ class NickelPoco(KTLService):
         return SkyCoord(
             ra=self.read('POCORAA'), dec=self.read('POCODECA'), unit=('hourangle', 'deg')
         )
+
+    def target(self):
+        """
+        The target poco is pointing at, from ``POCRAT``/``POCDECT``.
+
+        Returns
+        -------
+        :class:`~astropy.coordinates.SkyCoord`
+            The target RA/Dec.
+        """
+        return SkyCoord(
+            ra=self.read('POCRAT'), dec=self.read('POCDECT'), unit=('hourangle', 'deg')
+        )
+
+    def move_state(self):
+        """``POCOCMD`` as an :obj:`int`: ``0`` settled, ``1`` moving, ``-1`` failed."""
+        return int(float(self.read('POCOCMD')))
 
     def secondary_position(self):
         """The actual secondary-mirror (focus) position, ``POCSECPA``, as a float."""
@@ -143,7 +181,7 @@ class NickelPoco(KTLService):
 
     def set_pointing_demand(self, ra, dec):
         """
-        Set the desired RA (``POCORAD``) and then Dec (``POCODECD``), written as
+        Set the desired RA (``POCRAD``) and then Dec (``POCDECD``), written as
         binary values in radians.
 
         Parameters
@@ -152,8 +190,69 @@ class NickelPoco(KTLService):
             The target's right ascension and declination, in any angular unit
             (e.g. ``SkyCoord.ra``/``.dec``).
         """
-        self.write('POCORAD', Angle(ra).radian, binary=True)
-        self.write('POCODECD', Angle(dec).radian, binary=True)
+        self.write('POCRAD', Angle(ra).radian, binary=True)
+        self.write('POCDECD', Angle(dec).radian, binary=True)
+
+    def set_next_target(self, ra, dec, epoch=2000., name=None):
+        """
+        Set the next target: ``POCNXRA`` and ``POCNXDEC`` (binary radians),
+        ``POCNXEPO`` (the epoch), ``POCNXEPT = 0`` (a Julian, FK5 epoch), and,
+        if given, ``POCNXNME``.  Nothing moves until :meth:`move_to_target`.
+
+        Parameters
+        ----------
+        ra, dec : :class:`~astropy.coordinates.Angle` or :class:`~astropy.units.Quantity`
+            The target's right ascension and declination, in any angular
+            unit.
+        epoch : :obj:`float`, optional
+            The epoch of the coordinates, in Julian years.
+        name : :obj:`str`, optional
+            The target's name.
+        """
+        self.write('POCNXRA', Angle(ra).radian, binary=True)
+        self.write('POCNXDEC', Angle(dec).radian, binary=True)
+        self.write('POCNXEPO', float(epoch))
+        self.write('POCNXEPT', 0)
+        if name is not None:
+            self.write('POCNXNME', name)
+
+    def move_to_target(self):
+        """
+        Write ``POCTOTA``, moving the telescope to the target position
+        (``POCRAT``/``POCDECT``).  To see the move start, call
+        :meth:`watch_move_start` first; to wait for it to finish, see
+        :meth:`not_moving`.
+        """
+        self.write('POCTOTA', 1)
+
+    def watch_move_start(self):
+        """
+        Watch for the next move to start: subscribe to ``POCOCMD`` (once per
+        object), and return an event, cleared now, that is set when
+        ``POCOCMD`` next broadcasts ``1``.
+
+        Call it before commanding the move, so a move that starts (or even
+        finishes) before the command's write returns is still seen.
+
+        Returns
+        -------
+        :class:`threading.Event`
+            Set when ``POCOCMD`` broadcasts ``1``.
+        """
+        if getattr(self, '_move_started', None) is None:
+            self._move_started = threading.Event()
+            self.subscribe(['POCOCMD'], self._on_move_state)
+        self._move_started.clear()
+        return self._move_started
+
+    def _on_move_state(self, service, keyword, value):
+        """``POCOCMD`` callback: set the move-started event on ``1``."""
+        try:
+            moving = int(float(value)) == 1
+        except ValueError:
+            return
+        if moving:
+            self._move_started.set()
 
     def guider_offset_radians(self, east, north):
         """

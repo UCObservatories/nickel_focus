@@ -307,11 +307,23 @@ class Simulator:
         The fake module, to install in place of :mod:`ktl`.
     slew_calls : :obj:`list`
         Each commanded slew, as ``(ra, dec)`` in hours and degrees, converted
-        from the binary radians written to ``POCORAD``/``POCODECD``.  A
+        from the binary radians written to ``POCRAD``/``POCDECD``, or to
+        ``POCNXRA``/``POCNXDEC`` and then moved to with ``POCTOTA``.  A
         target written any other way (e.g. as ascii) is an error.
     reaches_target : :obj:`bool`
-        Whether a commanded slew arrives (``POCOT`` goes to ``0``) or fails
-        (``-1``).
+        Whether a commanded slew arrives (``POCOT`` and ``POCOCMD`` go to
+        ``0``) or fails (``-1``).
+    loads_desired_target : :obj:`bool`
+        Whether writing ``POCDECD`` makes the desired position
+        (``POCRAD``/``POCDECD``) the target (``POCRAT``/``POCDECT``) before
+        moving; if not, it moves to the old target.
+    loads_next_target : :obj:`bool`
+        Whether ``POCTOTA`` makes the next target (``POCNXRA``/``POCNXDEC``)
+        the target (``POCRAT``/``POCDECT``) before moving; if not, it moves
+        to the old target.
+    moves_to_same_target : :obj:`bool`
+        Whether a commanded slew starts a move (``POCOCMD`` to ``1``) when
+        the telescope is already on the target.
     exposure_error : :obj:`str` or None
         If set, exposures fail: ``EXPSTATE`` ends at ``Error``, ``EXPRESULT``
         holds the file name followed by this message, and ``FITSFILE`` doesn't
@@ -344,6 +356,10 @@ class Simulator:
         self.exposure_count = 0
         self.slew_calls = []
         self.reaches_target = True
+        self.loads_desired_target = True
+        self._target = None  # the target (hours, degrees), unrounded, once one is loaded
+        self.loads_next_target = True
+        self.moves_to_same_target = True
         self.exposure_error = None
         self.reports_file = True
         self.guider_offsets = []
@@ -361,8 +377,17 @@ class Simulator:
         define(poco, 'POCOT', 0)
         define(poco, 'POCORAA', '00:00:00.00')
         define(poco, 'POCODECA', '+00:00:00.0')
-        define(poco, 'POCORAD', '00:00:00.00')
-        define(poco, 'POCODECD', '+00:00:00.0', on_write=self._on_slew)
+        define(poco, 'POCRAD', '00:00:00.00')
+        define(poco, 'POCDECD', '+00:00:00.0', on_write=self._on_slew)
+        define(poco, 'POCRAT', '00:00:00.00')
+        define(poco, 'POCDECT', '+00:00:00.0')
+        define(poco, 'POCNXRA', 0.)
+        define(poco, 'POCNXDEC', 0.)
+        define(poco, 'POCNXEPO', 2000.)
+        define(poco, 'POCNXEPT', 0)
+        define(poco, 'POCNXNME', '')
+        define(poco, 'POCTOTA', 0, on_write=self._on_move_to_target)
+        define(poco, 'POCOCMD', 0)
         define(poco, 'POCSECPA', focus)
         define(poco, 'POCSECPD', focus, on_write=self._on_focus)
         define(poco, 'POCSECLK', 'on')
@@ -457,19 +482,59 @@ class Simulator:
         self._set('nickelpoco', 'POCSECLK', 'off', pending=['on'])
 
     def _on_slew(self, dec):
-        """``POCODECD`` written (after ``POCORAD``): the telescope slews."""
-        rad = self.keyword('nickelpoco', 'POCORAD')
-        decd = self.keyword('nickelpoco', 'POCODECD')
-        if not (rad.binary_writes[-1:] == [True] and decd.binary_writes[-1:] == [True]):
-            raise AssertionError('The slew target must be written as binary radians.')
-        ra = Angle(float(rad.value), unit='rad').hour
-        dec = Angle(float(dec), unit='rad').deg
+        """
+        ``POCDECD`` written (after ``POCRAD``): the desired position becomes
+        the target (if :attr:`loads_desired_target`), and the telescope
+        moves there (see :meth:`_move`).
+        """
+        if self.loads_desired_target:
+            self._load_target('POCRAD', 'POCDECD')
+        self._move()
+
+    def _on_move_to_target(self, value):
+        """
+        ``POCTOTA`` written: the next target becomes the target (if
+        :attr:`loads_next_target`), and the telescope moves there (see
+        :meth:`_move`).
+        """
+        if self.loads_next_target:
+            self._load_target('POCNXRA', 'POCNXDEC')
+        self._move()
+
+    def _load_target(self, ra_name, dec_name):
+        """Set ``POCRAT``/``POCDECT`` from the binary radians written to two keywords."""
+        poco = 'nickelpoco'
+        ra_key, dec_key = self.keyword(poco, ra_name), self.keyword(poco, dec_name)
+        if not (ra_key.binary_writes[-1:] == [True] and dec_key.binary_writes[-1:] == [True]):
+            raise AssertionError(f'{ra_name}/{dec_name} must be written as binary radians.')
+        # Kept unrounded for the move; POCRAT/POCDECT show it as rounded text.
+        self._target = (Angle(float(ra_key.value), unit='rad').hour,
+                        Angle(float(dec_key.value), unit='rad').deg)
+        self._set(poco, 'POCRAT', _sexagesimal(self._target[0], 'hourangle', 2))
+        self._set(poco, 'POCDECT', _sexagesimal(self._target[1], 'deg', 1))
+
+    def _move(self):
+        """
+        Move to the target (``POCRAT``/``POCDECT``): ``POCOCMD`` and ``POCOT``
+        read ``1``, then ``0`` (or ``-1``) once waited for.  If the telescope
+        is already on the target and not :attr:`moves_to_same_target`,
+        nothing changes.
+        """
+        poco = 'nickelpoco'
+        if self._target is None:
+            ra = Angle(self.keyword(poco, 'POCRAT').value, unit='hourangle').hour
+            dec = Angle(self.keyword(poco, 'POCDECT').value, unit='deg').deg
+        else:
+            ra, dec = self._target
+        there = abs(ra - self.ra) < 1e-6 and abs(dec - self.dec) < 1e-6
+        if there and not self.moves_to_same_target:
+            return
         self.slew_calls.append((ra, dec))
+        result = 0 if self.reaches_target else -1
         if self.reaches_target:
             self.ra, self.dec = ra, dec
-            self._set('nickelpoco', 'POCOT', 1, pending=[0])
-        else:
-            self._set('nickelpoco', 'POCOT', 1, pending=[-1])
+        self._set(poco, 'POCOCMD', 1, pending=[result])
+        self._set(poco, 'POCOT', 1, pending=[result])
 
     def _on_guider_arm(self, value):
         """``POCGDFIN`` written: it reads ``1`` (if :attr:`guider_arms`)."""

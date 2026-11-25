@@ -46,10 +46,10 @@ STEPS = [
         'In the observer GUI, enter a star\'s catalog coordinates (RA, Dec, and the epoch the '
         'GUI asks for) and move there.  Note the coordinates and epoch at the end of the step.',
     ], [
-        'Which keywords the GUI writes for a new target (POCNX*, POCRAD/POCDECD, '
-        'POCORAD/POCODECD, POCTOTA).',
-        'Whether POCRAT/POCDECT hold the catalog coordinates and POCORAD/POCODECD the apparent '
-        'ones.',
+        'Which keywords the GUI writes for a new target (POCRAD/POCDECD, or POCNX* and '
+        'POCTOTA).',
+        'Whether POCRAT/POCDECT and POCRAD/POCDECD hold the catalog coordinates and '
+        'POCORAD/POCODECD (which clients can\'t write) the apparent ones.',
         'POCOCMD 1 then 0, and POCOT, through the slew.',
     ]),
     Step('Offset 10" E', [

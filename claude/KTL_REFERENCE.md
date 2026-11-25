@@ -174,7 +174,8 @@ write(value, wait=True, binary=False, timeout=None)
   stored in radians (§4.1) -- **how the service parses an ascii write (e.g.
   whether `'5.5'` means 5.5 hours or something else) is [C-layer]**.
   `binary=True` sends the native value (radians) and avoids the question;
-  that's how we write the slew target (`NickelPoco.set_pointing_demand`).
+  that's how we write the slew target (`NickelPoco.set_pointing_demand`,
+  `NickelPoco.set_next_target`).
 - **[C-layer]** What "complete" means is defined by each service's
   dispatcher -- e.g. whether a `POCSECPD` write completes when the value
   is accepted or when the secondary has finished moving. Our code doesn't
@@ -388,7 +389,7 @@ and one `NSciCam` and share them.
 
 | Class | Keywords | Methods | Notes |
 | --- | --- | --- | --- |
-| `services.NickelPoco` | `POCSTOP`, `POCTRCK`, `POCOT`, `POCORAA`/`POCODECA`, `POCORAD`/`POCODECD`, `POCSECPA`/`POCSECPD`, `POCSECLK`, `POCGDFIN`, `POCGDIX`/`POCGDIY`, `POCGDOT` | `movement_allowed`/`tracking`/`on_target`/`secondary_locked(timeout)` (`check`); `pointing()`, `secondary_position()`, `secondary_demand()` (`read`); `set_secondary_lock`, `set_secondary_demand`, `set_pointing_demand` (`write`; the target as binary radians); `apply_guider_offset(east, north)`, `mark_guider_on_target()`, `guider_offset_radians` | Monitors `POCSTOP`, `POCTRCK`, `POCOT`, `POCSECLK`, `POCSECPA`, `POCORAA`, `POCODECA`; heartbeat `POCHEART`. Never writes `POCSTOP`. |
+| `services.NickelPoco` | `POCSTOP`, `POCTRCK`, `POCOT`, `POCOCMD`, `POCORAA`/`POCODECA`, `POCRAD`/`POCDECD`, `POCNXRA`/`POCNXDEC`/`POCNXEPO`/`POCNXEPT`/`POCNXNME`, `POCTOTA`, `POCRAT`/`POCDECT`, `POCSECPA`/`POCSECPD`, `POCSECLK`, `POCGDFIN`, `POCGDIX`/`POCGDIY`, `POCGDOT` | `movement_allowed`/`tracking`/`on_target`/`secondary_locked`/`not_moving(timeout)` (`check`); `pointing()`, `target()`, `move_state()`, `secondary_position()`, `secondary_demand()` (`read`); `set_secondary_lock`, `set_secondary_demand`, `set_pointing_demand` (`write`; `POCRAD`/`POCDECD` as binary radians), `set_next_target(ra, dec, epoch, name)` (`POCNX*`; coordinates as binary radians); `watch_move_start()` (subscribes to `POCOCMD` once; returns an event set on its next broadcast of `1`), `move_to_target()` (writes `POCTOTA`); `apply_guider_offset(east, north)`, `mark_guider_on_target()`, `guider_offset_radians` | Monitors `POCSTOP`, `POCTRCK`, `POCOT`, `POCSECLK`, `POCSECPA`, `POCORAA`, `POCODECA`; heartbeat `POCHEART`. Never writes `POCSTOP`. |
 | `services.NSciCam` | `EXPSTATE`, `EXPOSE`, `FITSFILE`, `EXPRESULT`, `DISP0CLK`; plus its helpers' keywords | `exposure_state()`, `exposure_result()`, `fits_file()` (`read`); `exposure_state_is(state, timeout)`, `exposure_ended(timeout)` (`EXPSTATE` `Ready` or `Error`), `fits_file_changed(previous, timeout)` (`check`); `start_exposure()` (`EXPOSE = Go`) | Monitors `EXPSTATE`, `FITSFILE`, `EXPOSURE`, `AMPCONF`, `BINNING`; heartbeat `DISP0CLK`. |
 | `services.nscicam.ExposurePath` (`NSciCam.path`) | `FITSFILE`, `RECORD`, `SCRATCHDIR`, `RECORDDIR`, `FITSPREFIX`, `OBSNUM`, `FITSSUFFIX` | `previous` (`FITSFILE`), `next`, `for_obsnum` | `for_obsnum` compares `RECORD` with `== 'Yes'` (case-sensitive). |
 | `services.nscicam.ExposureConfig` (`NSciCam.cfg`) | `RECORD`, `EXPOSURE`, `AMPCONF`, `AMPCONFLIST`, `BINNING`, `OBJECT` | `configure` (incl. `object_name` → `OBJECT`), `exptime`, `current_settings`; `setting_value(key, ascii)` (class method) converts a broadcast value | Reads `AMPCONFLIST` at construction. `keywords` maps each setting to its keyword. |
@@ -398,7 +399,7 @@ and one `NSciCam` and share them.
 | `focus.Focus` | `NickelPoco` | Each check goes through `require` (false → `ValueError`, no reply → `KTLTimeoutError`). `set_to` checks `movement_allowed(0.5)`, unlocks (`POCSECLK` → `off`), writes `POCSECPD`, then `secondary_locked(30)`. |
 | `focus.FocusSequence.set_focus` | `NSciCam` | `exposure_state_is('Ready', 0.5)` before every focus move a sequence makes, then `Focus.set_to`. |
 | `exposure.Exposure` | `NSciCam` | `expose` waits for `Ready` (15 s), configures, notes `FITSFILE`, writes `Go`, waits for `Start` (30 s), then for `Ready` or `Error` (exposure time + 90 s) -- `Error` fails, quoting `EXPRESULT` -- and finally for `FITSFILE` to change (`FILE_TIMEOUT`, 30 s). |
-| `slew.NickelTelescopePointing` | `NickelPoco` | `slew_to` checks `movement_allowed`/`tracking`/`on_target` (0.5 s each), writes the target as binary radians, then `on_target(300)`. Logs the target in sexagesimal. `apply_offset(east, north)` checks `movement_allowed`/`tracking` (0.5 s each), then `apply_guider_offset` (arm `POCGDFIN` -- write it, `waitFor('== 1')` -- write `POCGDIX`/`POCGDIY` as binary radians, `waitFor('!= 1')`, then read it: `-1` fails), then `mark_guider_on_target` (write `POCGDOT = 1`, `on_target(60)`; not reaching it only warns). The axes' signs, a cos(Dec) factor, whether the axes go one at a time, and the 60 s timeouts are unverified module constants in `services/nickelpoco.py`. |
+| `slew.NickelTelescopePointing` | `NickelPoco` | `slew_to` checks `movement_allowed`/`tracking`/`on_target` (0.5 s each), writes the target to `POCRAD`/`POCDECD` as binary radians, then `on_target(300)`. Logs the target in sexagesimal. `slew_to_refactor_a(ra, dec)` and `slew_to_refactor_b(ra, dec, epoch, name)` share `_slew`: check `movement_allowed`/`tracking`/`not_moving` (0.5 s each), `watch_move_start()`, then the command -- (a) `set_pointing_demand` (`POCRAD`/`POCDECD`), (b) `set_next_target` and `move_to_target` (`POCTOTA`) -- and wait 5 s for `POCOCMD` to broadcast `1`; if no move starts, return only if `target()` is the requested one and `on_target`; then `not_moving(300)`, raise on `POCOCMD = -1` or if `target()` isn't the requested one (1″), and warn if not `on_target(10)`. Its timeouts are unverified module constants in `slew.py`. `apply_offset(east, north)` checks `movement_allowed`/`tracking` (0.5 s each), then `apply_guider_offset` (arm `POCGDFIN` -- write it, `waitFor('== 1')` -- write `POCGDIX`/`POCGDIY` as binary radians, `waitFor('!= 1')`, then read it: `-1` fails), then `mark_guider_on_target` (write `POCGDOT = 1`, `on_target(60)`; not reaching it only warns). The axes' signs, a cos(Dec) factor, whether the axes go one at a time, and the 60 s timeouts are unverified module constants in `services/nickelpoco.py`. |
 | GUI `Controller` (subscriptions) | both | Status indicators and position display: `subscribe`s to `POCSTOP`, `POCTRCK`, `POCOT`, `POCSECLK`, `POCSECPA`, `POCORAA`, `POCODECA`, `EXPSTATE`; values reach the GUI thread through a queued Qt signal (`gui/ktl_bridge.py`). No polling. |
 | GUI `Controller` (exposure fields) | `NSciCam` | `subscribe`s to `EXPOSURE`, `AMPCONF`, `BINNING`, so the Single/Grid/Auto fields follow the camera; a committed edit is written at once with `cfg.configure(...)`, on the GUI thread (no timeout). |
 
@@ -415,8 +416,13 @@ object (§2.1).
 | `nickelpoco.POCOT` | `slew.NickelTelescopePointing`, Controller | `waitFor('== 0')` before and after slewing, and after `POCGDOT`; subscribed to for the On Target indicator. |
 | `nickelpoco.POCORAA` | `slew.NickelTelescopePointing`, Controller | Read for the current RA (`NickelPoco.pointing()`); subscribed to for the Slew tab's position display. |
 | `nickelpoco.POCODECA` | `slew.NickelTelescopePointing`, Controller | Read for the current Dec, likewise; subscribed to likewise. |
-| `nickelpoco.POCORAD` | `slew.NickelTelescopePointing` | Written with the target RA, as binary radians. |
-| `nickelpoco.POCODECD` | `slew.NickelTelescopePointing` | Written with the target Dec, as binary radians. |
+| `nickelpoco.POCRAD` | `slew.NickelTelescopePointing` | Written with the target RA, as binary radians (`slew_to`, `slew_to_refactor_a`). |
+| `nickelpoco.POCDECD` | `slew.NickelTelescopePointing` | Written with the target Dec, as binary radians (`slew_to`, `slew_to_refactor_a`). |
+| `nickelpoco.POCNXRA`/`POCNXDEC` | `slew.NickelTelescopePointing` | Written with the next target, as binary radians (`slew_to_refactor_b`). |
+| `nickelpoco.POCNXEPO`/`POCNXEPT`/`POCNXNME` | `slew.NickelTelescopePointing` | Written with the next target's epoch, epoch type `0` (Julian, FK5), and name (`slew_to_refactor_b`). |
+| `nickelpoco.POCTOTA` | `slew.NickelTelescopePointing` | Written `1` to move to the target (`slew_to_refactor_b`). |
+| `nickelpoco.POCOCMD` | `slew.NickelTelescopePointing` | `waitFor('!= 1')` before and after the move, then read; subscribed to (once per `NickelPoco`) to see the move start (`slew_to_refactor_a`/`_b`). |
+| `nickelpoco.POCRAT`/`POCDECT` | `slew.NickelTelescopePointing` | Read to confirm poco's target is the requested one (`slew_to_refactor_a`/`_b`). |
 | `nickelpoco.POCGDFIN` | `slew.NickelTelescopePointing` | Written (any value; it becomes `1`) to arm a guider offset, then `waitFor('== 1')`; after the offsets, `waitFor('!= 1')` and read: `0` done, `-1` failed. Monitored from its first `waitFor`. |
 | `nickelpoco.POCGDIX`/`POCGDIY` | `slew.NickelTelescopePointing` | Written with the pointing offset (X East, Y North), as binary radians. |
 | `nickelpoco.POCGDOT` | `slew.NickelTelescopePointing` | Written `1` after a pointing offset, to mark the new position on target; then `POCOT` is waited for. |
@@ -456,8 +462,17 @@ listed as `index name`; the name is the `ascii` value and the index the
 | `POCOT` | int | `%d`: `0` on target and stable, `1` not yet reached, `-1` failed to reach target within the time limit | R | |
 | `POCORAA` | double | ascii hours, `%02d:%02d:%05.2f`; binary radians | R | Actual observed RA, from the latest encoder values. |
 | `POCODECA` | double | ascii degrees, `%02d:%02d:%04.1f`; binary radians | R | Actual observed Dec. The format has no explicit sign field; how a negative Dec -- especially between 0° and −1° -- appears in ascii is **[C-layer]**. |
-| `POCORAD` | double | ascii hours, `%02d:%02d:%05.2f`; binary radians | R/W | Desired apparent RA ("POCHAD − sidereal time"). |
-| `POCODECD` | double | ascii degrees, `%02d:%02d:%04.1f`; binary radians | R/W | Desired apparent Dec. |
+| `POCRAD` | double | ascii hours, `%02d:%02d:%05.2f`; binary radians | R/W | Desired RA, "where the user wants the telescope to go in sky coordinates"; no effect with tracking off. What `slew_to` writes. |
+| `POCDECD` | double | ascii degrees, `%02d:%02d:%04.1f`; binary radians | R/W | Desired Dec, likewise. |
+| `POCORAD` | double | ascii hours, `%02d:%02d:%05.2f`; binary radians | R/W | Desired apparent RA ("POCHAD − sidereal time"). Listed as writable, but poco refuses every client write (`ERR_??? (-4016)`; confirmed in the C code). Never written. |
+| `POCODECD` | double | ascii degrees, `%02d:%02d:%04.1f`; binary radians | R/W | Desired apparent Dec; likewise never written. |
+| `POCNXRA`/`POCNXDEC` | double | `%.8f`, radians | R/W | The next target's RA and Dec. |
+| `POCNXEPO` | double | `%.8f`, years | R/W | The next target's epoch. |
+| `POCNXEPT` | int | `%d`: `0` Julian (FK5), `1` Besselian (FK4) | R/W | The next target's epoch type. |
+| `POCNXNME` | string | | R/W | The next target's name. |
+| `POCTOTA` | int | `%d` | W | Writing any value moves the telescope to the target (`POCRAT`/`POCDECT`); only with tracking on. How the next target becomes the target isn't documented. |
+| `POCRAT`/`POCDECT` | double | as `POCRAD`/`POCDECD` | R | The target; `POCOT` is `0` when the telescope is on it. |
+| `POCOCMD` | int | `%d`: `0` at the commanded position and stable, `1` not yet, `-1` failed | R/W | Unlike `POCOT`, `0` with a relative offset applied. |
 | `POCGDFIN` | int | `%d`: `1` moving, `0` finished, `-1` failed | R/W | "Guider move finished." Writing any value sets it to `1`. |
 | `POCGDIX` | double | `%.8f`, radians | W | "Increase the guider's offset in X by this amount"; X is RA when the guider rotation `POCGDRO` is 0. Whether it is in plate units or true RA isn't stated. |
 | `POCGDIY` | double | `%.8f`, radians | W | Likewise for Y (Dec). |
@@ -501,3 +516,4 @@ use it.
 | `79166ad` | 2026-11-17 | §4, §4.1: `OBJECT` written before each exposure (object name and focus). |
 | `8dfb0f9` | 2026-11-18 | §4, §4.1: pointing offsets through the guider keywords (`POCGDFIN`, `POCGDIX`/`POCGDIY`, `POCGDOT`). |
 | `dbbe41b` | 2026-11-18 | §4: the GUI records every exposure it takes (`RECORD = Yes` before each), restoring the original setting afterward. |
+| (uncommitted) | 2026-11-24 | §3.2, §4, §4.1: `slew_to` writes `POCRAD`/`POCDECD` (poco refuses client writes to `POCORAD`/`POCODECD`); `slew_to_refactor_a` (`POCRAD`/`POCDECD`) and `slew_to_refactor_b` (`POCNX*`, `POCTOTA`), sharing `POCOCMD` completion and a `POCRAT`/`POCDECT` check. |

@@ -6,11 +6,39 @@ to locate the nearest known target in a starlist.
 from pathlib import Path
 
 from astropy.coordinates import Angle, SkyCoord
+import astropy.units as u
 import numpy as np
 
 from nickel_focus import log
 from nickel_focus import starlist
 from nickel_focus.services.base import require
+
+# Timing for NickelTelescopePointing.slew_to_refactor_a/_b.  Unverified.
+
+SLEW_START_TIMEOUT = 5.
+"""
+Seconds, after the move is commanded, for ``POCOCMD`` to report that it has
+started.  Unverified.
+"""
+
+SLEW_TIMEOUT = 300.
+"""Seconds for a slew to finish (``POCOCMD`` to leave ``1``).  Unverified."""
+
+SLEW_ON_TARGET_TIMEOUT = 10.
+"""Seconds, after a slew finishes, for ``POCOT`` to read ``0``.  Unverified."""
+
+TARGET_MATCH = 1 * u.arcsec
+"""How close poco's target (``POCRAT``/``POCDECT``) must be to the requested one."""
+
+
+def _ra_text(coo):
+    """``coo``'s RA, sexagesimal hours."""
+    return coo.ra.to_string(unit='hourangle', sep=':', pad=True, precision=2)
+
+
+def _dec_text(coo):
+    """``coo``'s Dec, signed sexagesimal degrees."""
+    return coo.dec.to_string(unit='deg', sep=':', pad=True, alwayssign=True, precision=2)
 
 
 class NickelTelescopePointing:
@@ -80,12 +108,8 @@ class NickelTelescopePointing:
         # TODO: Need to add checks that the request is within the pointing
         # limits.
         target_coo = SkyCoord(ra=ra, dec=dec, unit=('hourangle', 'deg'))
-        ra_text = target_coo.ra.to_string(unit='hourangle', sep=':', pad=True, precision=2)
-        dec_text = target_coo.dec.to_string(
-            unit='deg', sep=':', pad=True, alwayssign=True, precision=2
-        )
-        log.info(f'Moving to RA={ra_text}, Dec={dec_text}')
-        # Written in binary radians (see NickelPoco.set_pointing_demand).
+        log.info(f'Moving to RA={_ra_text(target_coo)}, Dec={_dec_text(target_coo)}')
+        # POCRAD/POCDECD, in binary radians (see NickelPoco.set_pointing_demand).
         self.poco.set_pointing_demand(target_coo.ra, target_coo.dec)
 
         # TODO: Need a better way to determine if the move fails!  Timeout
@@ -96,6 +120,182 @@ class NickelTelescopePointing:
             'Telescope failed to make it to target within 5 min.',
             'No reply from nickelpoco.POCOT; cannot tell whether the telescope reached the target.'
         )
+
+    def slew_to_refactor_a(self, ra, dec):
+        """
+        Slew to a new target by writing the desired position (``POCRAD``,
+        then ``POCDECD``), waiting on ``POCOCMD`` for the move to start and
+        end.
+
+        Option (a) of the slew algorithm: the same keywords as
+        :meth:`slew_to`, with the gates, completion, and confirmation of
+        :meth:`slew_to_refactor_b` (see :meth:`_slew`).  ``POCEPOCH`` isn't
+        written: the coordinates are passed as given.
+
+        The RA and Dec are separate writes.  If the ``POCRAD`` write starts
+        a move of its own, the first ``POCOCMD = 1`` is that move's, and the
+        wait for the end may finish with the RA move instead of the Dec one;
+        the final check of poco's target would then raise.
+
+        Parameters
+        ----------
+        ra, dec
+            The target's right ascension and declination, as for
+            :meth:`slew_to`.
+
+        Raises
+        ------
+        ValueError
+            Raised if telescope movement is disabled, tracking is disabled,
+            the telescope is still moving, the move doesn't start, doesn't
+            finish within :data:`SLEW_TIMEOUT`, or fails, or poco's target
+            (``POCRAT``/``POCDECT``) isn't the requested one.
+        ~nickel_focus.services.base.KTLTimeoutError
+            Raised if the telescope service doesn't reply.
+        """
+        target_coo = SkyCoord(ra=ra, dec=dec, unit=('hourangle', 'deg'))
+        self._slew(
+            target_coo, f'Moving to RA={_ra_text(target_coo)}, Dec={_dec_text(target_coo)}',
+            lambda: self.poco.set_pointing_demand(target_coo.ra, target_coo.dec),
+            'nickelpoco.POCRAD/POCDECD'
+        )
+
+    def slew_to_refactor_b(self, ra, dec, epoch=2000., name=None):
+        """
+        Slew to a new target by setting it as poco's next target and then
+        moving to it (``POCTOTA``), waiting on ``POCOCMD`` for the move to
+        start and end.
+
+        Option (b) of the slew algorithm: writes the next target
+        (``POCNXRA``, ``POCNXDEC``, ``POCNXEPO``, ``POCNXEPT``, and
+        ``POCNXNME`` if ``name`` is given), and then ``POCTOTA`` starts the
+        move.  The gates, completion, and confirmation are those of
+        :meth:`_slew`.
+
+        Parameters
+        ----------
+        ra, dec
+            The target's right ascension and declination, as for
+            :meth:`slew_to`.
+        epoch : :obj:`float`, optional
+            The epoch of the coordinates, in Julian years.
+        name : :obj:`str`, optional
+            The target's name, written to ``POCNXNME``.
+
+        Raises
+        ------
+        ValueError
+            Raised if telescope movement is disabled, tracking is disabled,
+            the telescope is still moving, the move doesn't start, doesn't
+            finish within :data:`SLEW_TIMEOUT`, or fails, or poco's target
+            (``POCRAT``/``POCDECT``) isn't the requested one (the next target
+            wasn't taken as the target).
+        ~nickel_focus.services.base.KTLTimeoutError
+            Raised if the telescope service doesn't reply.
+        """
+        target_coo = SkyCoord(ra=ra, dec=dec, unit=('hourangle', 'deg'))
+        self._slew(
+            target_coo,
+            f'Moving to RA={_ra_text(target_coo)}, Dec={_dec_text(target_coo)} (epoch {epoch:g})',
+            lambda: self.poco.set_next_target(target_coo.ra, target_coo.dec, epoch=epoch, name=name),
+            'nickelpoco.POCTOTA', move=self.poco.move_to_target
+        )
+
+    def _slew(self, target_coo, message, command, commanded_by, move=None):
+        """
+        Slew to ``target_coo``, with ``command`` (and then ``move``, if
+        given) starting the move.
+
+        The steps:
+
+        - Check that movement is allowed, tracking is on, and the telescope
+          isn't still moving (``POCOCMD != 1``); warn if its last move failed
+          (``-1``).  ``POCOT`` isn't checked: it reads ``1`` whenever a
+          relative offset is applied, which doesn't prevent a new target.
+        - Log ``message``, start watching ``POCOCMD`` broadcasts, call
+          ``command`` and ``move``, and wait up to
+          :data:`SLEW_START_TIMEOUT` for ``POCOCMD`` to broadcast ``1``.
+          Watching from before the writes means a move that starts, or even
+          finishes, before they return is still seen.
+        - If no move starts: return if poco's target (``POCRAT``/``POCDECT``)
+          is the requested one and the telescope is on it (``POCOT == 0``);
+          raise otherwise.
+        - Wait up to :data:`SLEW_TIMEOUT` for ``POCOCMD`` to leave ``1``, and
+          raise if it reads ``-1``.
+        - Raise if poco's target isn't the requested one; warn if the
+          telescope doesn't then report being on target (``POCOT == 0``).
+
+        Parameters
+        ----------
+        target_coo : :class:`~astropy.coordinates.SkyCoord`
+            The target.
+        message : :obj:`str`
+            Logged before the move is commanded.
+        command : callable
+            Called with no arguments to write the target.
+        commanded_by : :obj:`str`
+            The keyword(s) whose write starts the move, for error messages.
+        move : callable, optional
+            Called with no arguments after ``command``, to start the move.
+
+        Raises
+        ------
+        ValueError, ~nickel_focus.services.base.KTLTimeoutError
+            As for :meth:`slew_to_refactor_a` and :meth:`slew_to_refactor_b`.
+        """
+        require(
+            self.poco.movement_allowed(timeout=0.5), 'Telescope movement is disabled!',
+            'No reply from nickelpoco.POCSTOP; cannot tell whether telescope movement is allowed.'
+        )
+        require(
+            self.poco.tracking(timeout=0.5), 'Tracking is disabled!',
+            'No reply from nickelpoco.POCTRCK; cannot tell whether the telescope is tracking.'
+        )
+        require(
+            self.poco.not_moving(timeout=0.5), 'The telescope is still moving!',
+            'No reply from nickelpoco.POCOCMD; cannot tell whether the telescope is moving.'
+        )
+        if self.poco.move_state() == -1:
+            log.warning('The previous telescope move failed (nickelpoco.POCOCMD = -1).')
+
+        log.info(message)
+        started = self.poco.watch_move_start()
+        command()
+        if move is not None:
+            move()
+        if not started.wait(SLEW_START_TIMEOUT):
+            if self._is_target(target_coo) and self.poco.on_target(timeout=0.5):
+                log.info('The telescope is already on the target; it did not move.')
+                return
+            raise ValueError(
+                f'The telescope did not start moving within {SLEW_START_TIMEOUT:g} s of '
+                f'{commanded_by} being written.  {self._target_report(target_coo)}'
+            )
+        require(
+            self.poco.not_moving(timeout=SLEW_TIMEOUT),
+            f'The telescope did not finish its move within {SLEW_TIMEOUT:g} s.',
+            'No reply from nickelpoco.POCOCMD; cannot tell whether the telescope finished moving.'
+        )
+        if self.poco.move_state() == -1:
+            raise ValueError('The telescope failed to reach the target (nickelpoco.POCOCMD = -1).')
+        if not self._is_target(target_coo):
+            raise ValueError(
+                f'The telescope moved, but not to the requested target.  '
+                f'{self._target_report(target_coo)}'
+            )
+        if not self.poco.on_target(timeout=SLEW_ON_TARGET_TIMEOUT):
+            log.warning('The move finished, but the telescope does not report being on target '
+                        '(nickelpoco.POCOT).')
+
+    def _is_target(self, coo):
+        """Whether poco's target (``POCRAT``/``POCDECT``) is within :data:`TARGET_MATCH` of ``coo``."""
+        return self.poco.target().separation(coo) <= TARGET_MATCH
+
+    def _target_report(self, coo):
+        """Text comparing poco's target with ``coo``, for an error message."""
+        target = self.poco.target()
+        return (f'poco\'s target is RA={_ra_text(target)}, Dec={_dec_text(target)}; '
+                f'requested RA={_ra_text(coo)}, Dec={_dec_text(coo)}.')
 
     def apply_offset(self, east, north):
         """

@@ -180,16 +180,17 @@ yet confirmed failures.
    move it waits on POCOT == 0. POCOT goes to 1 only about 0.1–0.4 s after
    the command, so this wait could return at once if it reads POCOT before the
    change. POCOCMD (wait for 1, then for 0) avoids both problems.
-2. **`set_pointing_demand` writes POCORAD/POCODECD**, the *observed*
-   (apparent) coordinates. The GUI's new targets show up in POCRAT/POCDECT as
-   exactly the typed coordinates. This test can't tell whether the GUI writes
-   POCRAD/POCDECD, POCORAD/POCODECD, or POCNXRA/POCNXDEC followed by POCTOTA.
-   If catalog (J2000) coordinates go into POCORAD, precession alone puts the
-   pointing off by tens of arcminutes. This needs testing. **Setting POCORAD
-   has also been seen to fail** with `ERR_??? (-4016) <Unknown errnum>`.
-   The 2025 `ktl/move_to_target.py`, from before the refactor, wrote
-   POCRAD/POCDECD instead, so the change of keyword may be the whole
-   problem. See problem 1 under "Current algorithm" below.
+2. **`set_pointing_demand` wrote POCORAD/POCODECD** (until 2026-11-24), the
+   *observed* (apparent) coordinates. The GUI's new targets show up in
+   POCRAT/POCDECT as exactly the typed coordinates. This test can't tell
+   whether the GUI writes POCRAD/POCDECD or POCNXRA/POCNXDEC followed by
+   POCTOTA. **Setting POCORAD fails** with
+   `ERR_??? (-4016) <Unknown errnum>`, and Will has confirmed from poco's C
+   code that a client write to POCORAD/POCODECD always does. The 2025
+   `ktl/move_to_target.py`, from before the refactor, wrote POCRAD/POCDECD,
+   and `set_pointing_demand` now does too (2026-11-24). A second slew
+   method, `slew_to_refactor_b` (POCNX*, then POCTOTA), is ready in case
+   POCRAD/POCDECD also fail. See the `slew_to` pseudo-code section below.
 3. **`apply_offset` writes POCGDIX/POCGDIY and then POCGDOT.** That changes
    the persistent pointing zero point. The GUI does it differently: a
    relative offset (cleared on the next target), and only a mark makes it
@@ -243,6 +244,26 @@ Drop from future runs: POCGDRT and POCGDDT (they duplicate POCGDX/Y).
 
 ## Pseudo-code: `NickelTelescopePointing.slew_to`
 
+**Update, 2026-11-24.** Will checked poco's C code and confirmed that a
+client write to POCORAD/POCODECD **always** fails (the `ERR_??? (-4016)`
+seen at the telescope). The target belongs in **POCRAD/POCDECD**, which is
+what the pre-refactor `ktl/move_to_target.py` wrote in 2025. The code now
+reflects this:
+
+- `slew_to` (`NickelPoco.set_pointing_demand`) writes POCRAD/POCDECD, still
+  as binary radians. Nothing else in it changed, so problems 2–6 below still
+  apply.
+- The old option (c), writing POCORAD/POCODECD with apparent coordinates
+  computed by us, is removed from the expected algorithm.
+- Two new methods implement the expected algorithm, so each can be tried at
+  once if `slew_to` still fails:
+  - `slew_to_refactor_a` uses option (a), POCRAD/POCDECD.
+  - `slew_to_refactor_b` uses option (b), the next target and then POCTOTA.
+
+  Both share the new gates, the POCOCMD completion and the target check.
+  Run them with `check_precession.py --go --refactor a` (or `b`), with
+  `watch_keywords --set motion` in a second terminal.
+
 ### Current algorithm
 
 `nickel_focus/slew.py`, with the `NickelPoco` calls expanded to keywords.
@@ -261,8 +282,8 @@ slew_to(ra, dec):
     coo = SkyCoord(ra, dec)               # no frame or epoch: used as given
 
     # Command (each write returns when poco reports it complete)
-    write POCORAD  = coo.ra   (binary, radians)    # fails: ERR_??? (-4016); problem 1
-    write POCODECD = coo.dec  (binary, radians)
+    write POCRAD  = coo.ra    (binary, radians)    # was POCORAD until 2026-11-24; problem 1
+    write POCDECD = coo.dec   (binary, radians)    # was POCODECD
 
     # Completion
     require POCOT == 0                    wait <= 300 s    "failed to reach target"
@@ -270,43 +291,32 @@ slew_to(ra, dec):
 
 Problems, given the 2026-11-23 logs:
 
-1. **Setting POCORAD fails.** At the telescope, the write was rejected:
+1. **Setting POCORAD failed (fixed: now POCRAD).** At the telescope, the
+   write was rejected:
 
    ```
    setting POCORAD = 19:40:23.50 (wait)
    Error setting POCORAD: POCORAD: ERR_??? (-4016) <Unknown errnum>
    ```
 
-   That was KTL's command-line `modify`. The same error comes back for every
-   form of the value tried:
+   The same error came back for every form of the value tried: a
+   sexagesimal ascii value with `modify`; a bare number with `modify`
+   (`POCORAD=5.082518577630528`, which `modify` read as decimal *hours*, the
+   keyword's ascii unit, and reported as `05:04:57.07`); and binary radians
+   from the Focus GUI's Python code.
 
-   - a sexagesimal ascii value with `modify` (above);
-   - a bare number with `modify`, `modify -s nickelpoco
-     POCORAD=5.082518577630528`, which `modify` reads as decimal *hours* (the
-     keyword's ascii unit), not radians: it reported `setting POCORAD =
-     05:04:57.07`;
-   - binary radians from the Focus GUI's Python code
-     (`set_pointing_demand`).
-
-   So the value type is ruled out. The error number isn't one ktl
-   recognizes, and poco itself refuses the write, whatever the value. Until
-   this is understood, `slew_to` can't command a slew, and the remaining
-   problems apply only once the command works.
-
-   **The keyword may simply be the wrong one.** Before the package was
-   refactored, slews were done by `ktl/move_to_target.py`, which was run at
-   the telescope in July and August 2025. That script wrote **POCRAD** and
-   **POCDECD**, the desired *catalog* coordinates, not POCORAD/POCODECD. It
-   wrote decimal hours and degrees through the ascii interface, e.g.
-   `POCRAD.write(coo.ra.to('hourangle').value)`. The switch to
-   POCORAD/POCODECD came with the new `slew.py` in commit 10d56ee
-   (2026-08-26), and POCORAD has been refused every time it has been tried
-   since. POCORAD/POCODECD may be written only by poco itself, from the
-   catalog target, or poco may not accept them from a client, and -4016
-   would be poco's way of saying so. Writing POCRAD/POCDECD, option (a)
-   below, is the first thing to try. It hasn't been tried since the
-   refactor. A successful write starts a slew, so test it on purpose, with
-   the dome and telescope ready and `watch_keywords --set motion` running.
+   The keyword was the problem, not the value. The pre-refactor
+   `ktl/move_to_target.py`, run at the telescope in July and August 2025,
+   wrote **POCRAD**/**POCDECD** (as decimal hours and degrees through the
+   ascii interface). The switch to POCORAD/POCODECD came with the new
+   `slew.py` in commit 10d56ee (2026-08-26). Will has since confirmed from
+   the C code that writing POCORAD/POCODECD always fails. `slew_to` now
+   writes POCRAD/POCDECD. That write hasn't been tried since the refactor,
+   and a successful one starts a slew, so test it on purpose, with the
+   telescope ready and `watch_keywords --set motion` running. Binary
+   radians should be equivalent to the 2025 ascii form; if the binary write
+   is refused, `modify -s nickelpoco POCRAD=<hh:mm:ss.ss>` separates the
+   value form from the keyword.
 2. **The POCOT gate refuses valid slews.** POCOT stays 1 whenever a relative
    offset is applied, even once the telescope has settled (112–197 s and
    498–547 s in the log). At 547 s the GUI acquired a new target from exactly
@@ -318,13 +328,15 @@ Problems, given the 2026-11-23 logs:
    while the telescope is still moving.
 4. **A failed move waits the full 300 s.** POCOT = -1 (failed) never
    satisfies `== 0`, so the wait times out instead of returning at once.
-5. **Frame unknown.** POCORAD/POCODECD are the *desired observed*
-   (apparent) coordinates. Catalog (J2000) coordinates written there would be
-   off by the precession since 2000, which is tens of arcminutes. The GUI's
-   typed coordinates show up unchanged in POCRAT/POCDECT, so the GUI probably
-   writes a different keyword.
+5. **Frame unknown.** POCRAD/POCDECD's help says "where the user wants the
+   telescope to go in sky coordinates", and that poco takes into account
+   "all corrections enabled by poco". That reads as catalog coordinates that
+   poco corrects, at the epoch in POCEPOCH, but it doesn't say so. `slew_to`
+   passes the coordinates as given (J2000 from the starlist) and doesn't
+   write POCEPOCH. `check_precession.py --go` compares where the telescope
+   ends up with the J2000 and apparent positions.
 6. **One move or two.** RA and Dec are separate writes. Whether writing
-   POCORAD alone starts a move, followed by a second move on POCODECD, is
+   POCRAD alone starts a move, followed by a second move on POCDECD, is
    unknown. In the log the GUI's RA+Dec acquisition (431.6 s) changed POCRAC
    and POCDECC in the same millisecond, so poco handled both coordinates at
    once.
@@ -351,20 +363,16 @@ slew_to(ra, dec, frame=FK5(J2000)):
 
     # Command                                                                        [U1, U2, U3]
     one of:
-      (a) write POCRAD = coo.ra, POCDECD = coo.dec   (catalog/mean coordinates; POCEPOCH?)
-          What the 2025 move_to_target.py wrote (as decimal hours and degrees) before the
-          refactor switched to POCORAD; try this first (problem 1).
-      (b) write POCNXRA, POCNXDEC, POCNXEPO, POCNXEPT[, POCNXNME]; then write POCTOTA
-      (c) write POCORAD, POCODECD with *apparent* coordinates computed by us (current
-          keywords; we would have to compute precession, nutation and aberration).
-          Probably not viable: setting POCORAD fails with ERR_??? (-4016) whether
-          written as ascii or binary (current algorithm, problem 1), perhaps because
-          POCORAD isn't a keyword clients should write.  Kept only in case poco
-          accepts it in some state we haven't tried.
+      (a) write POCRAD = coo.ra, POCDECD = coo.dec   (catalog coordinates; POCEPOCH?)
+          What the 2025 move_to_target.py wrote, and what slew_to now writes.
+          Implemented, with this algorithm, as slew_to_refactor_a (below).
+      (b) write POCNXRA, POCNXDEC (radians), POCNXEPO = 2000, POCNXEPT = 0 (Julian,
+          FK5)[, POCNXNME]; then write POCTOTA                                       [U11]
+          Implemented as slew_to_refactor_b (below).
     Each write is timed; record when POCOCMD goes to 1.                              [U9]
 
     # Completion: wait for the move to start, then to end                            [U4, U8]
-    wait for a POCOCMD broadcast == 1     <= 5 s  (or since the write, from a subscription)
+    wait for a POCOCMD broadcast == 1     <= 5 s  (from a subscription made before the write)
         if none: raise "the slew did not start"  (unless the target was unchanged)   [U6]
     wait POCOCMD != 1                     <= 300 s                                   [U10]
     if POCOCMD == -1: raise "the slew failed"
@@ -374,8 +382,8 @@ slew_to(ra, dec, frame=FK5(J2000)):
     check POCOT == 0                      wait <= 10 s
         # a new target clears relative offsets, so on target == settled; if not,
         # warn (an offset survived the new target).                                   [U5]
-    check (POCRAT, POCDECT) ≈ coo (in its frame), or (POCORAC, POCODECC) ≈ apparent(coo)
-        # the target poco accepted is the one asked for.                             [U2]
+    check (POCRAT, POCDECT) ≈ coo
+        # the target poco accepted is the one asked for.                             [U2, U11]
 ```
 
 Alternative completion handshake [U8]: write POCMVFIN = 1, wait for it to
@@ -384,20 +392,89 @@ POCMVFIN's help says it covers "new target aquisition or offsets". This
 avoids the start race entirely, because the "1" is set before the move
 begins.
 
+### `slew_to_refactor_a` and `slew_to_refactor_b`, as implemented
+
+`NickelTelescopePointing.slew_to_refactor_a(ra, dec)` and
+`slew_to_refactor_b(ra, dec, epoch=2000., name=None)` follow the expected
+algorithm with options (a) and (b). They differ only in the command, and
+share everything else (`_slew`). They depart from the expected algorithm in
+two ways. There's no early return before the command: a target that starts
+no move is handled after the command instead. And the confirmation of the
+target raises an error, while POCOT only warns. The timeouts are unverified
+module constants in `slew.py` (`SLEW_START_TIMEOUT`, `SLEW_TIMEOUT`,
+`SLEW_ON_TARGET_TIMEOUT`, `TARGET_MATCH`). Choose between them in
+`check_precession.py --go` with `--refactor a` or `--refactor b`.
+
+```
+slew_to_refactor_a(ra, dec)  /  slew_to_refactor_b(ra, dec, epoch=2000, name=None):
+    # Gates
+    require POCSTOP == allowed            wait <= 0.5 s    "movement disabled"
+    require POCTRCK == on                 wait <= 0.5 s    "tracking disabled"
+    require POCOCMD != 1                  wait <= 0.5 s    "still moving"
+    if POCOCMD == -1: warn "the previous move failed"
+
+    coo = SkyCoord(ra, dec)
+    subscribe to POCOCMD (once per NickelPoco); clear the "started" flag
+
+    # Command
+    (a)  write POCRAD   = coo.ra   (binary, radians)    # NickelPoco.set_pointing_demand
+         write POCDECD  = coo.dec  (binary, radians)
+    (b)  write POCNXRA  = coo.ra   (binary, radians)    # NickelPoco.set_next_target
+         write POCNXDEC = coo.dec  (binary, radians)
+         write POCNXEPO = epoch
+         write POCNXEPT = 0                             # Julian (FK5)
+         if name: write POCNXNME = name
+         write POCTOTA  = 1                             # NickelPoco.move_to_target
+    wait for a POCOCMD broadcast == 1     <= 5 s      (SLEW_START_TIMEOUT)
+
+    if no move started:
+        if (POCRAT, POCDECT) within 1" of coo and POCOT == 0 (0.5 s):
+            log "already on the target"; return
+        raise "did not start moving" (with poco's target and the requested one)
+
+    # Completion
+    require POCOCMD != 1                  wait <= 300 s    "did not finish"  (SLEW_TIMEOUT)
+    if POCOCMD == -1: raise "failed to reach the target"
+
+    # Confirm
+    if (POCRAT, POCDECT) not within 1" of coo:
+        raise "moved, but not to the requested target"
+    check POCOT == 0                      wait <= 10 s     warn if not  (SLEW_ON_TARGET_TIMEOUT)
+```
+
+The POCOCMD subscription, made before the first write, is what avoids
+problem 3. The "1" is caught even if the move starts, or finishes, before
+the writes return (U9).
+
+Each option has its own uncertainty, and the target check catches both:
+
+- **(a):** RA and Dec are separate writes (U3). If the POCRAD write starts
+  a move of its own, the "1" that is seen belongs to that move, and the
+  wait for the end may stop when the RA move does. POCRAT/POCDECT would
+  then not yet match, and `slew_to_refactor_a` raises. Whether POCRAD/POCDECD
+  become POCRAT/POCDECT at all isn't documented either (U11).
+- **(b):** How POCNX* becomes the target isn't documented. POCTOTA's help
+  says only that it moves to the target position (U11). If POCTOTA ignores
+  POCNX*, `slew_to_refactor_b` either moves back to the old target or
+  doesn't move at all.
+
+Either way the error gives poco's target next to the requested one.
+
 ### Uncertainties
 
 | | Uncertainty | Why it matters | Resolved by |
 |---|---|---|---|
-| U1 | Which keywords the GUI writes for a new target (POCRAD/POCDECD, POCORAD/POCODECD, POCNX* + POCTOTA). | Choosing (a) or (b); (c) is probably ruled out by the POCORAD error, though the GUI writing POCORAD successfully would reopen it. The pre-refactor `move_to_target.py` wrote POCRAD/POCDECD, which favors (a). | **`guide_gui_test` step 2.** Our own POCRAD/POCDECD write (one deliberate slew, with `watch_keywords --set motion` running) settles whether (a) works. If write-only keywords (POCTOTA) broadcast, the log names them. If not, the readable keywords narrow it down: which of POCNX*, POCRAD/POCDECD and POCORAD/POCODECD change, and in what order relative to POCRAT/POCRAC. |
-| U2 | The frame of POCRAT/POCRAD (catalog at POCEPOCH?) versus POCORAD/POCORAC (apparent). | Whether we pass catalog coordinates or compute apparent ones; what to compare in the confirmation. | **Step 2**: compare the typed coordinates and epoch (put them in the step's note) with the new POCRAT/POCRAD and POCORAD/POCORAC, and with apparent coordinates computed for the same star (`check_precession.py` read-only mode). |
-| U3 | Whether writing RA and Dec separately starts two moves. | Options (a) and (c) write two keywords. | Partly **step 2** (whether the GUI's RA and Dec changes arrive together, and how many POCOCMD 1→0 cycles there are). Settled only by our own slew: `check_precession.py --go` with `watch_keywords --set motion` running. |
+| U1 | Which keywords the GUI writes for a new target (POCRAD/POCDECD or POCNX* + POCTOTA). | Choosing (a) or (b). POCORAD/POCODECD are ruled out (refused for clients, per the C code). | **`guide_gui_test` step 2.** If write-only keywords (POCTOTA) broadcast, the log names them. If not, the readable keywords narrow it down: which of POCNX* and POCRAD/POCDECD change, and in what order relative to POCRAT/POCRAC. Our own slews settle whether each option works: `check_precession.py --go --refactor a` for (a), `--go --refactor b` for (b). |
+| U2 | The frame of POCRAD/POCRAT (catalog at POCEPOCH?) versus POCORAC (apparent). | Whether catalog coordinates are right; what to compare in the confirmation. | **Step 2**: compare the typed coordinates and epoch (put them in the step's note) with the new POCRAT/POCRAD and POCORAC, and with apparent coordinates computed for the same star (`check_precession.py` read-only mode). `check_precession.py --go` compares where the telescope ends up. |
+| U3 | Whether writing RA and Dec separately starts two moves. | Option (a) writes two keywords, each of which may start a move. Option (b) commits with one POCTOTA. | Partly **step 2** (whether the GUI's RA and Dec changes arrive together, and how many POCOCMD 1→0 cycles there are). Settled only by our own slew: `check_precession.py --go` with `watch_keywords --set motion` running. |
 | U4 | Whether POCOCMD is reliable as gate and completion signal for every slew, and what it reads after a failure. | The gate and the completion wait. | **Steps 2 and 8** (more slews, including one with an offset applied). A failure (-1) can't safely be caused, so the -1 handling stays untested. |
 | U5 | Whether a new target clears a *Dec* offset as it does an RA offset, so POCOT returns to 0. | The POCOT confirmation. | **Step 8.** |
-| U6 | Whether acquiring the same coordinates again moves the telescope or changes POCOCMD at all. | If POCOCMD never goes to 1, "the slew did not start" would be raised wrongly; that's the reason for the early return. | **Step 8.** |
+| U6 | Whether acquiring the same coordinates again moves the telescope or changes POCOCMD at all. | If POCOCMD never goes to 1, "the slew did not start" would be raised wrongly; that's the reason for the early return (and, in `slew_to_refactor_a`/`_b`, the "already on the target" check). | **Step 8.** |
 | U7 | What POCOT and POCOCMD do with tracking off and after it resumes. | Whether POCTRCK must be a gate, and what the telescope's state is just after tracking resumes. | **Step 13.** |
 | U8 | Whether POCMVFIN works as a handshake for slews when we set it. | The alternative to the POCOCMD start race. | **Not by `guide_gui_test`**: the GUI never sets POCMVFIN. Needs our own slew with POCMVFIN set first, e.g. a `--mvfin` option on `check_precession.py`. |
-| U9 | Whether the coordinate writes return at once or only after the slew. | If they block until the slew ends, the "wait for 1" step would miss the start. | **Not by `guide_gui_test`** (the GUI does the writes). The write times in our own slew (`check_precession.py --go`) answer it. |
+| U9 | Whether the coordinate (or POCTOTA) writes return at once or only after the slew. | If they block until the slew ends, a "wait for 1" begun after the write would miss the start. `slew_to_refactor_a`/`_b` subscribe first, so they don't depend on this. | **Not by `guide_gui_test`** (the GUI does the writes). The write times in our own slew (`check_precession.py --go`, with or without `--refactor`) answer it. |
 | U10 | Slew time for the longest moves. | The 300 s timeout. | Steps 2 and 8 add data (3°–5° moves took 21–42 s). A cross-sky slew from our own script, or the GUI, settles it. |
+| U11 | Whether the command makes the requested position poco's target (POCRAT/POCDECT), and when: POCRAD/POCDECD for (a), POCNX* then POCTOTA for (b). | Whether the option works at all, and whether the target check in `slew_to_refactor_a`/`_b` is valid. | **`check_precession.py --go --refactor a`** or **`b`**: each raises, giving poco's target and the requested one, if POCRAT/POCDECT don't become the requested target. Step 2 may also show POCNX* and POCRAT changing in the GUI's own acquisition. |
 
 ## Pseudo-code: `NickelTelescopePointing.apply_offset`
 
@@ -517,7 +594,7 @@ and `GUIDER_OFFSET_COS_DEC`, which the relative path doesn't need.
 | | Uncertainty | Why it matters | Resolved by |
 |---|---|---|---|
 | O1 | Which RA keyword the GUI writes (POCRARC, plate, or POCRARE, spherical) and with what value. | Which keyword we write, and whether we must divide by cos(Dec). Both give the same totals for a GUI "10″ E", so the totals can't tell them apart. | **`guide_gui_test` steps 3 and 5**, if the write-only keywords broadcast. If they don't, POCRARC is the choice its help text supports ("plate coordinates", corrected for cos(Dec)). |
-| O2 | Whether *our* writes to POCRARC/POCDERE are accepted. POCORAD fails with -4016. | If poco refuses relative moves from our client too, this path is out. | **Not by `guide_gui_test`** (the GUI does the writes). One `modify -s nickelpoco POCDERE=…` (a small Dec offset) answers it, with `watch_keywords --set motion` running. |
+| O2 | Whether *our* writes to POCRARC/POCDERE are accepted. POCORAD's -4016 turned out to be specific to that keyword (refused for clients by design, per the C code), so this is less of a worry than it was, but still untested. | If poco refuses relative moves from our client, this path is out. | **Not by `guide_gui_test`** (the GUI does the writes). One `modify -s nickelpoco POCDERE=…` (a small Dec offset) answers it, with `watch_keywords --set motion` running. |
 | O3 | Whether POCOCMD reliably goes 1 then 0 for every offset, and how soon after the write. | The start wait (2 s) and the completion wait. | Already seen for six offsets (POCOCMD rose within 0.01 s of the first broadcast; settled in 6–7 s). **Steps 3, 5, 7, 8 and 9** add more. |
 | O4 | Whether one offset command can move both axes, and whether a second offset sent before the first settles is accepted. | Writing the axes one at a time costs 6–7 s per axis. | The GUI offsets one axis per click, so one command can't move both axes from the GUI. **Step 9** (N then E, and S then W, clicked in quick succession) shows whether a second offset sent mid-move is queued, ignored, or applied at once. If it's queued or applied cleanly, sending both axes before waiting is an option. Otherwise, or if the result is unclear, keep one axis at a time. Whether a single command moves both axes is still untested. |
 | O5 | That the mark is POCGDOT (not POCSETAT), and the sign of POCGDX for an East offset. | The mark keyword; checking the result. | **Step 4** (POCGDX change for 10″ E; which mark keyword broadcasts); **step 6** (W mark undoes it). |
