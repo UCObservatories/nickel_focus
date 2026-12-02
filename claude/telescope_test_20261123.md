@@ -197,7 +197,9 @@ yet confirmed failures.
    permanent. For offsets that shouldn't outlast the target, POCRARC/POCDERE
    would behave like the GUI, and POCOCMD would report when they finish. Two
    things remain untested: whether writing POCGDIX moves the telescope at
-   all, and whether POCGDFIN works when we set it.
+   all, and whether POCGDFIN works when we set it. `apply_offset_refactor`
+   (2026-12-02) does the GUI's offset and mark; see the `apply_offset`
+   pseudo-code section below.
 
 ## Keywords to watch next time
 
@@ -589,14 +591,72 @@ That path skips the relative offsets, so the mark has nothing to fold in and
 the end state should be the same. It still depends on `GUIDER_OFFSET_SIGN`
 and `GUIDER_OFFSET_COS_DEC`, which the relative path doesn't need.
 
+### `apply_offset_refactor`, as implemented
+
+`NickelTelescopePointing.apply_offset_refactor(east, north)` (2026-12-02)
+follows the expected algorithm. `apply_offset` is unchanged, so the two can
+be compared. The new method differs from the pseudo-code above in three
+small ways:
+
+- The mark check reads POCRARCT (plate coordinates, the same units as the
+  POCRARC write) rather than POCRARET. Both go to 0 together.
+- Because the totals are compared with a tolerance (`OFFSET_ZERO`, 0.01″),
+  the "-0" round-off seen after E then W counts as zero.
+- The change in POCGDX/POCGDY across the whole operation is logged, which
+  gives the sign of POCGDX for an East offset (O5) from every run.
+
+As with the slews, the POCOCMD subscription is made before each write, so
+a move that starts, or finishes, before the write returns is still seen.
+The timeouts are unverified module constants in `slew.py`
+(`OFFSET_START_TIMEOUT`, `OFFSET_TIMEOUT`, `MARK_TIMEOUT`,
+`MARK_ON_TARGET_TIMEOUT`, `OFFSET_ZERO`). Try it with
+`check_guider_offset.py --go --refactor` (add `--undo` to offset back),
+with `watch_keywords --set motion` in a second terminal.
+
+```
+apply_offset_refactor(east, north):
+    # Gates
+    require POCSTOP == allowed            wait <= 0.5 s    "movement disabled"
+    require POCTRCK == on                 wait <= 0.5 s    "tracking disabled"
+    require POCOCMD != 1                  wait <= 0.5 s    "still moving"
+    read POCGDX, POCGDY                                    # to log the change
+
+    # Offset, one axis at a time (NickelPoco.offset_ra / offset_dec)
+    if east != 0:
+        subscribe to POCOCMD (once per NickelPoco); clear the "started" flag
+        write POCRARC = east  (arcsec -> rad, binary; plate coordinates)
+        wait for a POCOCMD broadcast == 1     <= 2 s     "did not start moving"  (OFFSET_START_TIMEOUT)
+        require POCOCMD != 1                  <= 30 s    "did not finish"        (OFFSET_TIMEOUT)
+        if POCOCMD == -1: raise "the offset (POCRARC) failed"
+    if north != 0:
+        (the same, writing POCDERE = north)
+
+    # Mark (NickelPoco.mark_on_target)
+    write POCGDOT = 1
+    poll POCRARCT, POCDERET (binary) every 0.1 s until both |value| <= 0.01"
+        not within 5 s: raise "did not clear the relative offsets"      (MARK_TIMEOUT)
+    read POCGDX, POCGDY; log the change
+    check POCOT == 0                      wait <= 30 s     warn if not   (MARK_ON_TARGET_TIMEOUT)
+```
+
+What a run at the telescope shows, by uncertainty:
+
+- **O2:** an exception "did not start moving" after the POCRARC write means
+  poco didn't act on it. A KTLError from the write means poco refused it.
+- **O3:** the POCOCMD broadcasts, which `check_guider_offset.py` lists.
+- **O5:** the logged POCGDX change for an East offset.
+- **O6:** POCOCMD and POCORAA after the mark, and how long POCOT takes.
+- **O1** is still open. If POCRARC moves the telescope by the right
+  amount, the GUI's choice no longer matters.
+
 ### Uncertainties
 
 | | Uncertainty | Why it matters | Resolved by |
 |---|---|---|---|
 | O1 | Which RA keyword the GUI writes (POCRARC, plate, or POCRARE, spherical) and with what value. | Which keyword we write, and whether we must divide by cos(Dec). Both give the same totals for a GUI "10″ E", so the totals can't tell them apart. | **`guide_gui_test` steps 3 and 5**, if the write-only keywords broadcast. If they don't, POCRARC is the choice its help text supports ("plate coordinates", corrected for cos(Dec)). |
-| O2 | Whether *our* writes to POCRARC/POCDERE are accepted. POCORAD's -4016 turned out to be specific to that keyword (refused for clients by design, per the C code), so this is less of a worry than it was, but still untested. | If poco refuses relative moves from our client, this path is out. | **Not by `guide_gui_test`** (the GUI does the writes). One `modify -s nickelpoco POCDERE=…` (a small Dec offset) answers it, with `watch_keywords --set motion` running. |
+| O2 | Whether *our* writes to POCRARC/POCDERE are accepted. POCORAD's -4016 turned out to be specific to that keyword (refused for clients by design, per the C code), so this is less of a worry than it was, but still untested. | If poco refuses relative moves from our client, this path is out. | **Not by `guide_gui_test`** (the GUI does the writes). `check_guider_offset.py --go --refactor` (`apply_offset_refactor`) answers it, as would one `modify -s nickelpoco POCDERE=…` (a small Dec offset), with `watch_keywords --set motion` running. |
 | O3 | Whether POCOCMD reliably goes 1 then 0 for every offset, and how soon after the write. | The start wait (2 s) and the completion wait. | Already seen for six offsets (POCOCMD rose within 0.01 s of the first broadcast; settled in 6–7 s). **Steps 3, 5, 7, 8 and 9** add more. |
 | O4 | Whether one offset command can move both axes, and whether a second offset sent before the first settles is accepted. | Writing the axes one at a time costs 6–7 s per axis. | The GUI offsets one axis per click, so one command can't move both axes from the GUI. **Step 9** (N then E, and S then W, clicked in quick succession) shows whether a second offset sent mid-move is queued, ignored, or applied at once. If it's queued or applied cleanly, sending both axes before waiting is an option. Otherwise, or if the result is unclear, keep one axis at a time. Whether a single command moves both axes is still untested. |
-| O5 | That the mark is POCGDOT (not POCSETAT), and the sign of POCGDX for an East offset. | The mark keyword; checking the result. | **Step 4** (POCGDX change for 10″ E; which mark keyword broadcasts); **step 6** (W mark undoes it). |
+| O5 | That the mark is POCGDOT (not POCSETAT), and the sign of POCGDX for an East offset. | The mark keyword; checking the result. | **Step 4** (POCGDX change for 10″ E; which mark keyword broadcasts); **step 6** (W mark undoes it). `apply_offset_refactor` logs the POCGDX change in every run. |
 | O6 | Whether the mark moves the telescope, and how long POCOT takes to reach 0 afterward (4.7 s once). | The mark's timeout, and whether to wait for a move after it. | **Steps 4 and 6** (POCOCMD, POCORAA, POCOT after each mark). |
 | O7 | Whether a POCGDIX/Y write moves the telescope, and whether POCGDFIN finishes for it. | Whether the current guider path works at all. | **Not by `guide_gui_test`**: the GUI never writes them. `check_guider_offset.py --go` (with `watch_keywords --set motion` running) answers it. |

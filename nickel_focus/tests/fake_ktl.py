@@ -348,6 +348,20 @@ class Simulator:
     marks_on_target : :obj:`bool`
         Whether writing ``POCGDOT`` brings ``POCOT`` to ``0``; if not, it stays
         ``1``.
+    relative_moves : :obj:`list`
+        Each relative move written, as ``(keyword, radians)`` (``POCRARC`` or
+        ``POCDERE``).  A move written any way but as binary radians is an
+        error.
+    relative_move_starts : :obj:`bool`
+        Whether a relative move starts (``POCOCMD`` to ``1``); if not, nothing
+        changes.
+    relative_move_succeeds : :obj:`bool`
+        Whether a relative move that starts finishes (``POCOCMD`` to ``0``) or
+        fails (``-1``).
+    mark_folds_offsets : :obj:`bool`
+        Whether writing ``POCGDOT`` moves the relative offsets
+        (``POCRARCT``/``POCDERET``) into the guider correction
+        (``POCGDX``/``POCGDY``) and zeroes them.
     """
 
     def __init__(self, make_frame=None, directory=None, focus=340.):
@@ -368,6 +382,10 @@ class Simulator:
         self.guider_move_finishes = True
         self.on_target_marks = 0
         self.marks_on_target = True
+        self.relative_moves = []
+        self.relative_move_starts = True
+        self.relative_move_succeeds = True
+        self.mark_folds_offsets = True
         self.ktl = FakeKTL()
 
         poco = 'nickelpoco'
@@ -396,6 +414,12 @@ class Simulator:
         define(poco, 'POCGDIX', 0., on_write=lambda value: self._on_guider_offset('POCGDIX'))
         define(poco, 'POCGDIY', 0., on_write=lambda value: self._on_guider_offset('POCGDIY'))
         define(poco, 'POCGDOT', 0, on_write=self._on_guider_on_target)
+        define(poco, 'POCGDX', 0.)
+        define(poco, 'POCGDY', 0.)
+        define(poco, 'POCRARC', 0., on_write=lambda value: self._on_relative_move('POCRARC'))
+        define(poco, 'POCDERE', 0., on_write=lambda value: self._on_relative_move('POCDERE'))
+        define(poco, 'POCRARCT', 0.)
+        define(poco, 'POCDERET', 0.)
 
         cam = 'nscicam'
         define(cam, 'EXPSTATE', 'Ready')
@@ -554,9 +578,38 @@ class Simulator:
             self.keyword('nickelpoco', 'POCGDFIN').pending = [result]
 
     def _on_guider_on_target(self, value):
-        """``POCGDOT`` written: ``POCOT`` goes to ``0`` (if :attr:`marks_on_target`)."""
+        """
+        ``POCGDOT`` written: the relative offsets move into the guider
+        correction (if :attr:`mark_folds_offsets`), and ``POCOT`` goes to
+        ``0`` (if :attr:`marks_on_target`).
+        """
+        poco = 'nickelpoco'
         self.on_target_marks += 1
-        self._set('nickelpoco', 'POCOT', 1, pending=[0] if self.marks_on_target else [])
+        if self.mark_folds_offsets:
+            for total, correction in (('POCRARCT', 'POCGDX'), ('POCDERET', 'POCGDY')):
+                offset = float(self.keyword(poco, total).value)
+                self._set(poco, correction, float(self.keyword(poco, correction).value) + offset)
+                self._set(poco, total, 0.)
+        self._set(poco, 'POCOT', 1, pending=[0] if self.marks_on_target else [])
+
+    def _on_relative_move(self, name):
+        """
+        ``POCRARC``/``POCDERE`` written (if :attr:`relative_move_starts`): the
+        total (``POCRARCT``/``POCDERET``) grows by the value, ``POCOCMD``
+        reads ``1``, then ``0`` (or ``-1``) once waited for, and ``POCOT``
+        reads ``1``, as with any offset applied.
+        """
+        poco = 'nickelpoco'
+        keyword = self.keyword(poco, name)
+        if keyword.binary_writes[-1:] != [True]:
+            raise AssertionError(f'{name} must be written as binary radians.')
+        self.relative_moves.append((name, float(keyword.value)))
+        if not self.relative_move_starts:
+            return
+        total = self.keyword(poco, 'POCRARCT' if name == 'POCRARC' else 'POCDERET')
+        self._set(poco, total.name, float(total.value) + float(keyword.value))
+        self._set(poco, 'POCOCMD', 1, pending=[0 if self.relative_move_succeeds else -1])
+        self._set(poco, 'POCOT', 1)
 
     def _on_expose(self, value):
         """

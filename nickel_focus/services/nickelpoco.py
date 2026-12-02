@@ -81,7 +81,16 @@ class NickelPoco(KTLService):
       (Dec) by the value written.  Always written as binary radians.
     - ``POCGDOT``: tells poco that the current position matches the
       desired position, setting the guide offsets accordingly (marking the
-      telescope on target).
+      telescope on target).  This folds any relative offset into the guider
+      correction (``POCGDX``/``POCGDY``).
+    - ``POCGDX``/``POCGDY``: the guider correction in X (RA) and Y (Dec),
+      radians.  It persists from one target to the next.
+    - ``POCRARC``/``POCDERE``: relative moves.  Writing one adds its value
+      to the total relative offset in RA (in plate coordinates: an on-sky
+      offset, which poco corrects for cos(Dec)) or Dec.  No effect with
+      tracking off.  Always written as binary radians.
+    - ``POCRARCT``/``POCDERET``: the total relative offset in RA (plate
+      coordinates) and Dec; reset by a new target or a mark.
     - ``POCHEART``: the service's heartbeat.
 
     The status keywords and the actual position and focus are monitored from
@@ -358,5 +367,62 @@ class NickelPoco(KTLService):
             :meth:`~nickel_focus.services.base.KTLService.check`).
         """
         timeout = ON_TARGET_TIMEOUT if timeout is None else timeout
-        self.write('POCGDOT', 1)
+        self.mark_on_target()
         return self.on_target(timeout)
+
+    def mark_on_target(self):
+        """
+        Write ``POCGDOT``, marking the telescope's current position as on
+        target.  Doesn't wait for anything; see :meth:`mark_guider_on_target`.
+        """
+        self.write('POCGDOT', 1)
+
+    def offset_ra(self, east):
+        """
+        Start a relative move in RA: write ``POCRARC`` (plate coordinates)
+        with an on-sky offset, as binary radians.
+
+        Parameters
+        ----------
+        east : :obj:`float`
+            The offset, in arcseconds on the sky; positive points the
+            telescope further East.
+        """
+        self.write('POCRARC', Angle(east, unit='arcsec').radian, binary=True)
+
+    def offset_dec(self, north):
+        """
+        Start a relative move in Dec: write ``POCDERE`` as binary radians.
+
+        Parameters
+        ----------
+        north : :obj:`float`
+            The offset, in arcseconds; positive points the telescope further
+            North.
+        """
+        self.write('POCDERE', Angle(north, unit='arcsec').radian, binary=True)
+
+    def relative_offset(self):
+        """
+        The total relative offset, from ``POCRARCT`` (plate coordinates) and
+        ``POCDERET``.
+
+        Returns
+        -------
+        :obj:`tuple`
+            ``(east, north)``, in arcseconds on the sky.
+        """
+        return tuple(Angle(float(self.read(name, binary=True)), unit='rad').arcsec
+                     for name in ('POCRARCT', 'POCDERET'))
+
+    def guider_correction(self):
+        """
+        The guider correction, from ``POCGDX``/``POCGDY``.
+
+        Returns
+        -------
+        :obj:`tuple`
+            ``(x, y)``, in arcseconds.
+        """
+        return tuple(Angle(float(self.read(name, binary=True)), unit='rad').arcsec
+                     for name in ('POCGDX', 'POCGDY'))
