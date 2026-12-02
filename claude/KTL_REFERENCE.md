@@ -369,13 +369,13 @@ calls of §3 and every service class is built on it:
 
 | `KTLService` method | `ktl` call | Notes |
 | --- | --- | --- |
-| `read(name, binary=False, timeout=1.0)` | `ktl.cache(...).read(binary=..., timeout=...)` | Every read has a timeout (`DEFAULT_READ_TIMEOUT`, 1 s, to be confirmed at the telescope); `TimeoutException` → `KTLTimeoutError`. |
-| `write(name, value, binary=False)` | `.write(value, binary=...)` | No timeout (waits for completion). Raises `KTLReadOnlyError`, without calling `ktl`, on a `read_only=True` service. |
+| `read(name, binary=False, timeout=1.0)` | `ktl.cache(...).read(binary=..., timeout=...)` | Every read has a timeout (`DEFAULT_READ_TIMEOUT`, 1 s, to be confirmed at the telescope); `TimeoutException` → `KTLTimeoutError`; `NotImplementedError` (a write-only keyword: `ktl` raises it before contacting the service) → `KTLUnsupportedError`. |
+| `write(name, value, binary=False)` | `.write(value, binary=...)` | No timeout (waits for completion). Raises `KTLReadOnlyError`, without calling `ktl`, on a `read_only=True` service; `NotImplementedError` (a keyword that can't be written) → `KTLUnsupportedError`. |
 | `wait_for(name, expression, timeout)` | `.waitFor(expression, timeout=...)` | Returns `True`/`False`, as `waitFor` does (§3.4). |
 | `check(name, expression, timeout)` | `wait_for`, then on `False` a `read()` (1 s) | `True`, `False` (the service answered), or `None` (it didn't). `services.require(result, false_message, no_reply_message)` turns `False` into `ValueError` and `None` into `KTLTimeoutError`. |
-| `subscribe(names, function)` | `.callback(relay)`, then the monitor-and-prime step below | `relay(clone)` calls `function(service, keyword, clone.read())`; the service keeps a strong reference to each `relay` (§3.3). The priming read delivers the current value. |
+| `subscribe(names, function)` | `.callback(relay)`, then the monitor-and-prime step below | `relay(clone)` calls `function(service, keyword, clone.read())`; the service keeps a strong reference to each `relay` (§3.3). The priming read delivers the current value. For a write-only keyword (e.g. `POCRARC`, `POCTOTA`), monitoring starts and the priming read raises `KTLUnsupportedError`; its broadcasts, if any, are still delivered. |
 | `heartbeat_alive(timeout)` | `read()`, then `waitFor('!= <value>', timeout)` | Whether the heartbeat keyword changes within `timeout`; used by the live tests. |
-| construction, for each keyword in `monitored` | `.monitor(prime=False)`, then `read(timeout=1.0)` | Primes with a timed read instead of `monitor()`'s own (untimed) one, so an unresponsive service fails construction with `KTLTimeoutError` rather than hanging. |
+| construction, for each keyword in `monitored` | `.monitor(prime=False)`, then `read(timeout=1.0)` | Primes with a timed read instead of `monitor()`'s own (untimed) one, so an unresponsive service fails construction with `KTLTimeoutError` rather than hanging. `monitor()` raises `NotImplementedError` for a keyword that neither broadcasts nor can be read → `KTLUnsupportedError`. |
 | construction, for the `heartbeat` keyword | the same, then `ktl.cache(service).heartbeat(keyword, heartbeat_period)` | §3.6. |
 
 `ktl.ktlError` (and `KeyError` from `ktl.cache`) become `KTLError`; each
@@ -525,3 +525,4 @@ use it.
 | `dbbe41b` | 2026-11-18 | §4: the GUI records every exposure it takes (`RECORD = Yes` before each), restoring the original setting afterward. |
 | (uncommitted) | 2026-11-24 | §3.2, §4, §4.1: `slew_to` writes `POCRAD`/`POCDECD` (poco refuses client writes to `POCORAD`/`POCODECD`); `slew_to_refactor_a` (`POCRAD`/`POCDECD`) and `slew_to_refactor_b` (`POCNX*`, `POCTOTA`), sharing `POCOCMD` completion and a `POCRAT`/`POCDECT` check. |
 | (uncommitted) | 2026-12-02 | §4, §4.1: `apply_offset_refactor` and its keywords (`POCRARC`/`POCDERE`, `POCRARCT`/`POCDERET`, `POCGDX`/`POCGDY`). |
+| (uncommitted) | 2026-12-02 | §4: `ktl`'s `NotImplementedError` for an unsupported read, write or monitor (e.g. reading write-only `POCRARC`, seen at the telescope) → `KTLUnsupportedError`, so the check scripts' tolerant recorder skips write-only keywords. |

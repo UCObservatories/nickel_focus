@@ -56,6 +56,13 @@ class KTLReadOnlyError(KTLError):
     """A write was attempted on a service constructed with ``read_only=True``."""
 
 
+class KTLUnsupportedError(KTLError):
+    """
+    The keyword doesn't support the operation: e.g. reading a write-only
+    keyword, or monitoring one that neither broadcasts nor can be read.
+    """
+
+
 def ktl_available():
     """Return True if the :mod:`ktl` package was imported successfully."""
     return ktl is not None
@@ -246,9 +253,16 @@ class KTLService:
             raise KTLError(f'Cannot access {self.service}.{name}: {e}') from e
 
     def _monitor(self, name, timeout=DEFAULT_READ_TIMEOUT):
-        """Start monitoring ``name``, then prime it with a read (see :attr:`monitored`)."""
+        """
+        Start monitoring ``name``, then prime it with a read (see
+        :attr:`monitored`).  For a keyword that broadcasts but can't be read,
+        monitoring starts and then the read raises
+        :class:`KTLUnsupportedError`.
+        """
         try:
             self._keyword(name).monitor(prime=False)
+        except NotImplementedError as e:
+            raise KTLUnsupportedError(f'Cannot monitor {self.service}.{name}: {e}') from e
         except self._ktl.ktlError as e:
             raise KTLError(f'Cannot monitor {self.service}.{name}: {e}') from e
         self.read(name, timeout=timeout)
@@ -285,6 +299,9 @@ class KTLService:
         ------
         KTLTimeoutError
             Raised if the service doesn't reply within ``timeout``.
+        KTLUnsupportedError
+            Raised, without contacting the service, if the keyword can't be
+            read (it is write-only).
         KTLError
             Raised if the read fails.
         """
@@ -295,6 +312,8 @@ class KTLService:
             raise KTLTimeoutError(
                 f'{self.service}.{name} did not answer a read within {timeout} s.'
             ) from e
+        except NotImplementedError as e:
+            raise KTLUnsupportedError(f'Cannot read {self.service}.{name}: {e}') from e
         except self._ktl.ktlError as e:
             raise KTLError(f'Cannot read {self.service}.{name}: {e}') from e
 
@@ -321,6 +340,9 @@ class KTLService:
         KTLReadOnlyError
             Raised, before contacting the service, if this object is
             read-only.
+        KTLUnsupportedError
+            Raised, without contacting the service, if the keyword can't be
+            written.
         KTLError
             Raised if the write fails.
         """
@@ -332,6 +354,8 @@ class KTLService:
         keyword = self._keyword(name)
         try:
             keyword.write(value, binary=binary)
+        except NotImplementedError as e:
+            raise KTLUnsupportedError(f'Cannot write {self.service}.{name} = {value!r}: {e}') from e
         except self._ktl.ktlError as e:
             raise KTLError(f'Cannot write {self.service}.{name} = {value!r}: {e}') from e
 
@@ -448,6 +472,11 @@ class KTLService:
         KTLError, KTLTimeoutError
             Raised if a keyword can't be subscribed to or its current value
             isn't received within :data:`DEFAULT_READ_TIMEOUT`.
+        KTLUnsupportedError
+            Raised if a keyword can't be read (it is write-only), so it has
+            no current value.  It is already subscribed to by then, so
+            ``function`` still receives its broadcasts, if it makes any; the
+            keywords after it in ``names`` are not subscribed to.
         """
         for name in names:
             keyword = self._keyword(name)

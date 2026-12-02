@@ -187,7 +187,8 @@ built on its `KTLService` (`services/nickelpoco.py`'s `NickelPoco` and
 `services/nscicam.py`'s `NSciCam`, the latter with the camera's
 `ExposurePath`/`ExposureConfig` helpers), which take and return plain
 values and raise only `services/base.py`'s own exceptions (`KTLError`,
-`KTLTimeoutError`, `KTLReadOnlyError`, `KTLUnavailableError`). Every read
+`KTLTimeoutError`, `KTLReadOnlyError`, `KTLUnsupportedError`,
+`KTLUnavailableError`). Every read
 has a timeout (`DEFAULT_READ_TIMEOUT`, 1 s; to be confirmed at the
 telescope); writes don't yet. Each service monitors its status and
 displayed keywords from construction on (priming each with a timed read),

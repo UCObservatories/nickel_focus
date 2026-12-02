@@ -110,6 +110,12 @@ class FakeKeyword:
         For each write, whether it was binary (``binary=True``).
     monitored : :obj:`bool`
         Whether ``monitor()`` has been called.
+    supports_reads, supports_writes, supports_broadcasts : :obj:`bool`
+        What the keyword supports.  As in :mod:`ktl`, ``read`` and ``write``
+        raise :class:`NotImplementedError` for an unsupported operation, and
+        so does ``monitor`` for a keyword that neither broadcasts nor can be
+        read.  A write-only keyword (``supports_reads=False``) still
+        broadcasts, and can still be monitored.
 
     Like :mod:`ktl`'s, callbacks are held only weakly, are called (with a
     frozen copy of the keyword) after every broadcast and every completed
@@ -130,6 +136,9 @@ class FakeKeyword:
         self.writes = []
         self.binary_writes = []
         self.monitored = False
+        self.supports_reads = True
+        self.supports_writes = True
+        self.supports_broadcasts = True
         self._callbacks = []
         self.callback_errors = []
 
@@ -158,6 +167,10 @@ class FakeKeyword:
 
     def read(self, binary=False, both=False, wait=True, timeout=None):
         with self._ktl.lock:
+            if not self.supports_reads:
+                raise NotImplementedError(
+                    f"Keyword '{self.service}.{self.name}' does not support reads"
+                )
             self.reads.append(timeout)
             if not self.responsive:
                 if timeout is None:
@@ -171,6 +184,10 @@ class FakeKeyword:
 
     def write(self, value, wait=True, binary=False, timeout=None):
         with self._ktl.lock:
+            if not self.supports_writes:
+                raise NotImplementedError(
+                    f"Keyword '{self.service}.{self.name}' does not support writes"
+                )
             self.writes.append(value)
             self.binary_writes.append(binary)
             self._ktl.writes.append((self.service, self.name, value))
@@ -181,6 +198,10 @@ class FakeKeyword:
 
     def monitor(self, start=True, prime=True, wait=True):
         with self._ktl.lock:
+            if not self.supports_broadcasts and not self.supports_reads:
+                raise NotImplementedError(
+                    f"Keyword '{self.service}.{self.name}' does not support broadcasts or reads"
+                )
             self.monitored = start
 
     def callback(self, function, remove=False, preferred=False):
@@ -420,6 +441,9 @@ class Simulator:
         define(poco, 'POCDERE', 0., on_write=lambda value: self._on_relative_move('POCDERE'))
         define(poco, 'POCRARCT', 0.)
         define(poco, 'POCDERET', 0.)
+        # Write-only in poco: reading them raises, as in ktl.
+        for name in ('POCTOTA', 'POCGDIX', 'POCGDIY', 'POCGDOT', 'POCRARC', 'POCDERE'):
+            self.ktl.keyword(poco, name).supports_reads = False
 
         cam = 'nscicam'
         define(cam, 'EXPSTATE', 'Ready')
