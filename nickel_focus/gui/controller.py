@@ -23,6 +23,7 @@ from nickel_focus.services.nscicam import ExposureConfig
 from nickel_focus.gui.ktl_bridge import KTLBridge
 from nickel_focus.gui.log_handler import QtLogHandler
 from nickel_focus.gui.model.focus_worker import FocusWorker
+from nickel_focus.gui.model.mark_centered_worker import MarkCenteredWorker
 from nickel_focus.gui.model.pointing_offset_worker import PointingOffsetWorker
 from nickel_focus.gui.model.slew_worker import SlewWorker
 from nickel_focus.gui.qt import QtCore
@@ -63,14 +64,23 @@ class Controller(QtCore.QObject):
     pointing offset
     (:meth:`~nickel_focus.gui.controller.Controller.apply_pointing_offset`, via
     :class:`~nickel_focus.gui.model.pointing_offset_worker.PointingOffsetWorker`)
-    moves the telescope too, so it takes part in the same way.
+    moves the telescope too, so it takes part in the same way, as does marking
+    the target centered
+    (:meth:`~nickel_focus.gui.controller.Controller.mark_centered`, via
+    :class:`~nickel_focus.gui.model.mark_centered_worker.MarkCenteredWorker`).
 
     A pointing offset is measured by pressing 'p' over a star on the image
     panel (see
     :meth:`~nickel_focus.gui.controller.Controller._on_pointing_star_selected`):
     the star should be at the image center.  It stays pending -- drawn on the
     image and shown on the Slew tab's offset button -- until it's applied, or
-    replaced by a new one, or until a slew or new sequence clears it.
+    replaced by a new one, or until a slew or new sequence clears it.  An
+    applied offset isn't marked centered automatically: the Single tab's "Mark
+    centered" button does that, and it is enabled only after an offset has
+    been applied here and while the relative offset totals
+    (``POCRARCT``/``POCDERET``, followed by subscription) are non-zero.  A
+    slew, or the totals returning to zero (e.g. a new target from another
+    GUI), disables it again.
 
     The :class:`~nickel_focus.gui.views.status_bar.StatusBar` indicators and
     the Slew tab's live position display follow the telescope's and camera's
@@ -150,6 +160,11 @@ class Controller(QtCore.QObject):
         self.method = 'brightest'   # the photometry method currently in effect
         self.slew_worker = None     # the SlewWorker currently running, or None
         self.offset_worker = None   # the PointingOffsetWorker currently running, or None
+        self.mark_worker = None     # the MarkCenteredWorker currently running, or None
+        # Whether a pointing offset has been applied since the last slew,
+        # mark, or return of the relative offset totals to zero (see
+        # _update_mark_centered).
+        self._offset_applied = False
         self.pointing_offset = None  # the pending pointing.PointingOffset, or None
 
         # The throwaway `focus.FocusSequence` used only to take/reanalyze
@@ -208,6 +223,7 @@ class Controller(QtCore.QObject):
         window.image_panel.starRemoved.connect(self._on_star_removed)
         window.image_panel.pointingStarSelected.connect(self._on_pointing_star_selected)
         window.control_panel.applyPointingOffsetRequested.connect(self.apply_pointing_offset)
+        window.control_panel.markCenteredRequested.connect(self.mark_centered)
         window.status_bar.quitRequested.connect(self.quit)
         window.control_panel.exposureSettingEdited.connect(self._on_exposure_setting_edited)
         window.control_panel.useCurrentFocusRequested.connect(self.use_current_focus)
@@ -432,6 +448,9 @@ class Controller(QtCore.QObject):
 
         self._clear_marked_source()
         self._clear_pointing_offset()
+        # A new target clears any relative offset, so there's nothing to mark.
+        self._offset_applied = False
+        self._update_mark_centered()
         self.slew_worker = SlewWorker(self.telescope, target.ra, target.dec)
         self.slew_worker.slewFinished.connect(self._on_slew_finished)
         self.slew_worker.slewFailed.connect(self._fail)
@@ -459,6 +478,28 @@ class Controller(QtCore.QObject):
         self.offset_worker.finished.connect(self._on_offset_worker_finished)
         self._set_running(True)
         self.offset_worker.start()
+
+    def mark_centered(self):
+        """
+        Mark the telescope centered on its target -- the Single tab's "Mark
+        centered" button -- on a background thread
+        (:class:`~nickel_focus.gui.model.mark_centered_worker.MarkCenteredWorker`):
+        the relative offset applied becomes part of the pointing zero point
+        (see :meth:`~nickel_focus.slew.NickelTelescopePointing.mark_centered`).
+        Does nothing unless an offset has been applied and is still in place
+        (see :meth:`_update_mark_centered`).
+        """
+        if self._busy() or not self._mark_centered_available():
+            return
+        if self.telescope is None:
+            self._fail('Could not mark the target centered: no ktl connection is available.')
+            return
+        self.mark_worker = MarkCenteredWorker(self.telescope)
+        self.mark_worker.markFinished.connect(self._on_mark_finished)
+        self.mark_worker.markFailed.connect(self._fail)
+        self.mark_worker.finished.connect(self._on_mark_worker_finished)
+        self._set_running(True)
+        self.mark_worker.start()
 
     def find_nearest_object(self, file_text, search_text):
         """
@@ -940,9 +981,64 @@ class Controller(QtCore.QObject):
         """
         Handle
         :attr:`~nickel_focus.gui.model.pointing_offset_worker.PointingOffsetWorker.offsetFinished`:
-        remind the observer to check the result.
+        remind the observer to check the result, and make "Mark centered"
+        available.
         """
-        log.info('Take a Single exposure to check the pointing.')
+        self._offset_applied = True
+        self._update_mark_centered()
+        log.info('Take a Single exposure to check the pointing.  Once the star is centered, '
+                 'press "Mark centered" on the Single tab to keep the offset for later targets.')
+
+    def _on_mark_finished(self):
+        """
+        Handle
+        :attr:`~nickel_focus.gui.model.mark_centered_worker.MarkCenteredWorker.markFinished`:
+        the offset is now part of the pointing zero point, so there's nothing
+        left to mark.
+        """
+        self._offset_applied = False
+        self._update_mark_centered()
+
+    def _on_mark_worker_finished(self):
+        """
+        Handle the mark worker's ``finished`` signal: release the worker and
+        restore hardware exclusivity.  See
+        :meth:`~nickel_focus.gui.controller.Controller._on_focus_worker_finished`.
+        """
+        if self.mark_worker is not None:
+            self.mark_worker.wait()
+        self.mark_worker = None
+        self._set_running(False)
+
+    def _mark_centered_available(self):
+        """
+        Whether the target can be marked centered: a pointing offset has been
+        applied from this GUI, and the latest relative offset totals
+        (``POCRARCT``/``POCDERET``) aren't both zero.
+        """
+        return self._offset_applied and _relative_offset_applied(
+            self._latest.get(('nickelpoco', 'POCRARCT')),
+            self._latest.get(('nickelpoco', 'POCDERET')),
+        )
+
+    def _update_mark_centered(self, totals_broadcast=False):
+        """
+        Enable or disable the Single tab's "Mark centered" button (see
+        :meth:`_mark_centered_available`).
+
+        Parameters
+        ----------
+        totals_broadcast : :obj:`bool`, optional
+            Whether this follows a broadcast of the totals.  If they are then
+            zero (marked, or a new target from any GUI), the applied offset
+            is gone, so it is forgotten.  Only a broadcast does this, so a
+            broadcast still on its way when an offset finishes can't make
+            the offset be forgotten.
+        """
+        available = self._mark_centered_available()
+        if totals_broadcast and self._offset_applied and not available:
+            self._offset_applied = False
+        self.window.control_panel.set_mark_centered_available(available)
 
     def _on_offset_worker_finished(self):
         """
@@ -958,10 +1054,10 @@ class Controller(QtCore.QObject):
         self._set_running(False)
 
     def _busy(self):
-        """Whether a sequence, exposure, slew, or offset is running."""
+        """Whether a sequence, exposure, slew, offset, or mark is running."""
         return (
             self.focus_worker is not None or self.slew_worker is not None
-            or self.offset_worker is not None
+            or self.offset_worker is not None or self.mark_worker is not None
         )
 
     def _on_slew_finished(self):
@@ -1119,6 +1215,9 @@ class Controller(QtCore.QObject):
             if not self._position_timer.isActive():
                 self._position_timer.start()
             return
+        if (service, keyword) in _OFFSET_KEYWORDS:
+            self._update_mark_centered(totals_broadcast=True)
+            return
         for key in _INDICATOR_KEYWORDS.get((service, keyword), ()):
             self._show_indicator(key)
 
@@ -1236,6 +1335,25 @@ def _focus_text(value):
         return None
 
 
+def _relative_offset_applied(ra_total, dec_total):
+    """
+    Whether either relative offset total is non-zero, from the ascii values
+    of ``POCRARCT`` (hours) and ``POCDERET`` (degrees).  A missing or
+    unparsable value counts as zero, so "Mark centered" stays disabled when
+    the totals are unknown.
+    """
+    for value, unit in ((ra_total, 'hourangle'), (dec_total, 'deg')):
+        if value is None:
+            continue
+        try:
+            arcsec = Angle(str(value).strip(), unit=unit).arcsec
+        except (ValueError, TypeError):
+            continue
+        if abs(arcsec) > slew.OFFSET_ZERO:
+            return True
+    return False
+
+
 # Each status-bar indicator: (service, keyword, mapping of its value to a state).
 _INDICATORS = {
     'movement': ('nickelpoco', 'POCSTOP', _movement_state),
@@ -1254,6 +1372,9 @@ _INDICATOR_KEYWORDS['nickelpoco', 'POCSECPA'] = ('focus',)
 # The Slew tab's current position.
 _POSITION_KEYWORDS = {('nickelpoco', 'POCORAA'), ('nickelpoco', 'POCODECA')}
 
+# The relative offset totals, which enable "Mark centered".
+_OFFSET_KEYWORDS = {('nickelpoco', 'POCRARCT'), ('nickelpoco', 'POCDERET')}
+
 # The exposure fields: keyword -> ExposureConfig setting key.
 _EXPOSURE_KEYWORDS = {
     ('nscicam', keyword): key for key, keyword in ExposureConfig.keywords.items()
@@ -1262,5 +1383,6 @@ _EXPOSURE_KEYWORDS = {
 # Every keyword the Controller subscribes to (all of the above), by service.
 _POCO_DISPLAY_KEYWORDS = (
     'POCSTOP', 'POCTRCK', 'POCOT', 'POCSECLK', 'POCSECPA', 'POCORAA', 'POCODECA',
+    'POCRARCT', 'POCDERET',
 )
 _CAM_DISPLAY_KEYWORDS = ('EXPSTATE', 'EXPOSURE', 'AMPCONF', 'BINNING')

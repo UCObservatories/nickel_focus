@@ -1466,7 +1466,10 @@ def test_apply_pointing_offset_runs_against_fake_telescope(qapp, fake_hardware):
         ('POCRARC', pytest.approx(Angle(offset.east, unit='arcsec').radian)),
         ('POCDERE', pytest.approx(Angle(offset.north, unit='arcsec').radian)),
     ], 'the pending offset should be written as relative moves'
-    assert sim.on_target_marks == 1, 'the telescope should be marked on target'
+    assert sim.on_target_marks == 0, 'applying the offset should not mark the target centered'
+    _deliver_broadcasts(controller)
+    assert window.control_panel.single_mark_button.isEnabled(), \
+        '"Mark centered" should be enabled once the offset is applied'
     assert controller.offset_worker is None, 'the worker should be cleared once finished'
     assert controller.pointing_offset is None, 'an applied offset should no longer be pending'
     button = window.control_panel.slew_offset_button
@@ -1475,6 +1478,111 @@ def test_apply_pointing_offset_runs_against_fake_telescope(qapp, fake_hardware):
     assert window.image_panel._pointing_offset is None, 'the offset should no longer be drawn'
     assert 'Take a Single exposure to check the pointing.' in _log_text(window), \
         'the observer should be reminded to check'
+    assert 'press "Mark centered" on the Single tab' in _log_text(window), \
+        'the observer should be told how to keep the offset'
+
+
+def _wait_for_mark_worker(controller, timeout_ms=5000):
+    worker = controller.mark_worker
+    if worker is None:
+        return
+    loop = QtCore.QEventLoop()
+    worker.finished.connect(loop.quit)
+    QtCore.QTimer.singleShot(timeout_ms, loop.quit)
+    loop.exec()
+
+
+def _applied_offset(fake_hardware):
+    """A Controller that has just applied a pointing offset."""
+    window, controller = _single_exposure_with_offset(fake_hardware)
+    controller.apply_pointing_offset()
+    _wait_for_offset_worker(controller)
+    _deliver_broadcasts(controller)
+    return window, controller
+
+
+def test_mark_centered_starts_disabled(qapp, fake_hardware):
+    window = MainWindow()
+    Controller(window)
+
+    assert not window.control_panel.single_mark_button.isEnabled(), \
+        '"Mark centered" should be disabled before any offset is applied'
+
+
+def test_mark_centered_needs_an_offset_from_this_gui(qapp, fake_hardware):
+    window = MainWindow()
+    controller = Controller(window)
+    fake_hardware['sim'].add_relative_offset(10., 0.)  # e.g. from the observer GUI
+    _deliver_broadcasts(controller)
+
+    assert not window.control_panel.single_mark_button.isEnabled(), \
+        '"Mark centered" should stay disabled without an offset applied from this GUI'
+
+
+def test_mark_centered_marks_the_target(qapp, fake_hardware):
+    window, controller = _applied_offset(fake_hardware)
+    sim = fake_hardware['sim']
+
+    window.control_panel.single_mark_button.click()
+    _wait_for_mark_worker(controller)
+    _deliver_broadcasts(controller)
+
+    assert sim.on_target_marks == 1, 'the click should mark the target centered (POCGDOT)'
+    assert controller.mark_worker is None, 'the worker should be cleared once finished'
+    assert not window.control_panel.single_mark_button.isEnabled(), \
+        '"Mark centered" should be disabled once the offset is marked'
+
+
+def test_a_failed_mark_is_reported(qapp, fake_hardware, monkeypatch):
+    window, controller = _applied_offset(fake_hardware)
+    fake_hardware['sim'].add_relative_offset(pointing.MAX_POINTING_OFFSET + 10., 0.)  # drift
+    _deliver_broadcasts(controller)
+
+    controller.mark_centered()
+    _wait_for_mark_worker(controller)
+
+    assert 'Could not mark the target centered' in _log_text(window), \
+        'a refused mark should be reported'
+    assert fake_hardware['sim'].on_target_marks == 0, 'nothing should have been marked'
+
+
+def test_totals_returning_to_zero_disable_mark_centered(qapp, fake_hardware):
+    window, controller = _applied_offset(fake_hardware)
+    sim = fake_hardware['sim']
+
+    # A new target from another GUI clears the totals.
+    sim.keyword('nickelpoco', 'POCRARCT').value = 0.
+    sim.keyword('nickelpoco', 'POCDERET').value = 0.
+    _deliver_broadcasts(controller)
+    assert not window.control_panel.single_mark_button.isEnabled(), \
+        '"Mark centered" should be disabled once the totals are zero'
+
+    sim.add_relative_offset(5., 0.)  # e.g. an observer-GUI offset afterward
+    _deliver_broadcasts(controller)
+    assert not window.control_panel.single_mark_button.isEnabled(), \
+        'the cleared offset should be forgotten, so a later offset elsewhere does not enable it'
+
+
+def test_slewing_disables_mark_centered(qapp, fake_hardware):
+    window, controller = _applied_offset(fake_hardware)
+
+    controller.move_to_target('05:30:00', '+20:15:00')
+    _wait_for_slew_worker(controller)
+    _deliver_broadcasts(controller)
+
+    assert not window.control_panel.single_mark_button.isEnabled(), \
+        'a slew should disable "Mark centered"'
+
+
+def test_mark_centered_is_a_noop_while_something_is_running(qapp, fake_hardware):
+    window, controller = _applied_offset(fake_hardware)
+    controller.slew_worker = types.SimpleNamespace()  # pretend a slew is running
+
+    controller.mark_centered()
+
+    assert controller.mark_worker is None, 'a mark request should be ignored while busy'
+    assert fake_hardware['sim'].on_target_marks == 0, 'nothing should be marked'
+    controller.slew_worker = None
 
 
 def test_a_failed_pointing_offset_is_reported_and_cleared(qapp, fake_hardware):

@@ -464,8 +464,10 @@ class FocusControlPanel(QtWidgets.QWidget):
     parameters (or, for Replay, on-disk file input) on the left, the focus
     value(s) that define the sequence on the right -- with its own acquisition
     button(s) below both, spanning the full tab width rather than belonging to
-    either sub-panel: Single has "Acquire"; Grid and Auto have "Acquire" and
-    "Interrupt"; Replay has "Load". Log and Help have no action buttons.
+    either sub-panel: Single has "Acquire", and below it "Mark centered" (see
+    :meth:`~nickel_focus.gui.views.focus_control_panel.FocusControlPanel.set_mark_centered_available`);
+    Grid and Auto have "Acquire" and "Interrupt"; Replay has "Load". Log and
+    Help have no action buttons.
     Because a :class:`PySide6.QtWidgets.QTabWidget` only lets the user interact
     with the currently visible page, each button unambiguously means "do this
     tab's action" -- there's no need to track which tab is active to decide what
@@ -557,6 +559,10 @@ class FocusControlPanel(QtWidgets.QWidget):
         Emitted when the Slew tab's "Offset by ..." button is clicked; the
         Controller should apply its pending pointing offset (see
         :meth:`~nickel_focus.gui.views.focus_control_panel.FocusControlPanel.show_pointing_offset`).
+    markCenteredRequested : :class:`PySide6.QtCore.Signal`
+        Emitted when the Single tab's "Mark centered" button is clicked; the
+        Controller should mark the telescope centered on its target (see
+        :meth:`~nickel_focus.slew.NickelTelescopePointing.mark_centered`).
     useCurrentFocusRequested : :class:`PySide6.QtCore.Signal`
         Emitted when the Single tab's "Use current focus" is clicked; the
         Controller should fill the focus value with the telescope's current
@@ -577,6 +583,7 @@ class FocusControlPanel(QtWidgets.QWidget):
     findNearestFocusRequested = QtCore.Signal()
     useCurrentFocusRequested = QtCore.Signal()
     applyPointingOffsetRequested = QtCore.Signal()
+    markCenteredRequested = QtCore.Signal()
     exposureSettingEdited = QtCore.Signal(str, object)
 
     NO_POINTING_OFFSET = 'Offset by —'
@@ -586,11 +593,13 @@ class FocusControlPanel(QtWidgets.QWidget):
     def __init__(self, parent=None):
         super().__init__(parent)
 
-        # Whether something is running, and whether a pointing offset is
-        # pending: the pointing-offset button needs both (see
+        # Whether something is running, whether a pointing offset is pending,
+        # and whether the target can be marked centered: the pointing-offset
+        # and "Mark centered" buttons depend on them (see
         # _update_offset_button).
         self._running = False
         self._offset_pending = False
+        self._mark_available = False
 
         self.slew_tab = self._build_slew_tab()
         self.single_tab = self._build_single_tab()
@@ -840,8 +849,8 @@ class FocusControlPanel(QtWidgets.QWidget):
         Build the Single tab as two side-by-side sub-panels -- exposure
         settings, focus value (with a "Use current focus" button below it, and
         the latest exposure's FWHM below that) --
-        with "Acquire" below both, spanning the full tab width rather than
-        belonging to either one.
+        with "Acquire" below both, and "Mark centered" below that, each
+        spanning the full tab width rather than belonging to either one.
         """
         self.single_focus_spin = _int_spin(165, 500, 340)
         (
@@ -865,6 +874,11 @@ class FocusControlPanel(QtWidgets.QWidget):
             lambda: self.takeSingleExposureRequested.emit(self.single_focus_spin.value())
         )
 
+        # Disabled until set_mark_centered_available says otherwise.
+        self.single_mark_button = QtWidgets.QPushButton('Mark centered')
+        self.single_mark_button.setEnabled(False)
+        self.single_mark_button.clicked.connect(self.markCenteredRequested.emit)
+
         columns = QtWidgets.QHBoxLayout()
         columns.addWidget(_group_box(exposure_rows), 1)
         columns.addWidget(_group_box(focus_rows), 1)
@@ -872,6 +886,7 @@ class FocusControlPanel(QtWidgets.QWidget):
         layout = QtWidgets.QVBoxLayout()
         layout.addLayout(columns)
         layout.addLayout(_button_row(self.single_acquire_button))
+        layout.addLayout(_button_row(self.single_mark_button))
         layout.addStretch(1)
         return _tab_widget(layout)
 
@@ -1017,9 +1032,11 @@ class FocusControlPanel(QtWidgets.QWidget):
             '<b>Pointing offset</b> — after a Single exposure, hover over '
             "the star that should be at the center of the image and press 'p'. "
             'A line from the star to the image center shows the offset, which '
-            'the Slew tab\'s "Offset by ..." button then applies (and marks '
-            'the telescope on target). Take another Single exposure to '
-            'check, and repeat if needed.<br><br>'
+            'the Slew tab\'s "Offset by ..." button then applies. Take another '
+            'Single exposure to check, and repeat if needed. Once the star is '
+            'centered, press "Mark centered" on the Single tab to make the '
+            'offset part of the pointing for later targets; a new target '
+            'without the mark discards it.<br><br>'
             '<b>Single</b> — take one exposure at the given focus. '
             'Defaults to the most recent fitted best focus, so acquiring '
             'it as-is moves to best focus; change the value first to '
@@ -1305,9 +1322,28 @@ class FocusControlPanel(QtWidgets.QWidget):
         )
         self._update_offset_button()
 
+    def set_mark_centered_available(self, available):
+        """
+        Enable the Single tab's "Mark centered" button (while nothing is
+        running), or disable it.  The Controller decides when marking makes
+        sense: after a pointing offset, while the telescope is still offset.
+
+        Parameters
+        ----------
+        available : :obj:`bool`
+            Whether the target can be marked centered.
+        """
+        self._mark_available = available
+        self._update_offset_button()
+
     def _update_offset_button(self):
-        """Enable the offset button only with an offset pending and nothing running."""
+        """
+        Enable the offset button only with an offset pending, and the "Mark
+        centered" button only when marking is available, each only while
+        nothing is running.
+        """
         self.slew_offset_button.setEnabled(self._offset_pending and not self._running)
+        self.single_mark_button.setEnabled(self._mark_available and not self._running)
 
     def set_stopping(self):
         """

@@ -357,19 +357,22 @@ changes). Work on a new branch, `final_algorithms`, from `testing`.
    second terminal:
    - **Move to a target:** "Find nearest" with a Focusing star, then Move.
      It should finish, with no error and no early "done".
-   - **Offset:** the GUI's "Offset by…" needs a star marked ('p') on an
-     image, so it can't be tried in daylight. Instead, run
-     `kpython3 -m check_offset --east 5 --north 5 --undo --go`, which
-     calls the same `apply_offset`. In the watch log, check for one
-     POCOCMD cycle (or two, if the axes didn't merge), then the mark,
-     with POCRARCT/POCDERET back to 0 and POCGDX/POCGDY changed by about
-     6.1″/5.0″ (at Dec +35°). Then the undo reverses it.
-   - **Stray-offset refusal:** in the observer GUI, offset 320″ E. Then
-     `check_offset --east 5 --go` should refuse with the re-acquire
-     message. Re-acquire the target in the observer GUI to clear it.
+   - **Offset and mark:** the GUI's "Offset by…" needs a star marked ('p')
+     on an image, so it can't be tried in daylight, and "Mark centered" is
+     enabled only after it. Instead, start from a freshly acquired target
+     and run `kpython3 -m check_offset --east 5 --north 5 --mark --undo --go`,
+     which calls the same `apply_offset` and `mark_centered`. In the watch
+     log, check for one POCOCMD cycle (or two, if the axes didn't merge)
+     with POCRARCT/POCDERET at 5″ and no POCGDOT; then the mark, with
+     POCRARCT/POCDERET back to 0 and POCGDX/POCGDY changed by about
+     6.1″/5.0″ (at Dec +35°). Then the undo reverses both.
+   - **Mark refusal:** in the observer GUI, offset 320″ E. Then
+     `check_offset --east 5 --mark --go` should offset, then refuse the
+     mark with the re-acquire message. Re-acquire the target in the
+     observer GUI to clear it.
 
-   The GUI's "Offset by…" button is first exercised on sky (Part 4,
-   step 2).
+   The GUI's "Offset by…" and "Mark centered" buttons are first exercised
+   on sky (Part 4, step 2).
    - **Focus:** one single focus move.
 
    If something fails here, fix it before dark, or fall back (see below).
@@ -383,7 +386,9 @@ Using the Focus GUI as an observer would:
 2. **Pointing offset:** take an image, measure the star, then "Offset by"
    to center it. Take another image: the star should be centered, to
    within about 1″. This checks the sign and scale on the sky; daylight
-   can't.
+   can't. Then press "Mark centered" (Single tab): it should be enabled
+   after the offset, and disabled again once marked, with POCRARCT/POCDERET
+   back to 0.
 3. **Focus:** run a grid sequence and an auto sequence. Check the fit, and
    that the GUI ends at the best focus.
 4. **Repeat** for a second star elsewhere on the sky, ideally at higher

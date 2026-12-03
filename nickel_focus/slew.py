@@ -65,7 +65,7 @@ MARK_ON_TARGET_TIMEOUT = 30.
 """Seconds, after the mark, for ``POCOT`` to read ``0``.  It takes 5.0--5.4 s."""
 
 OFFSET_ZERO = 0.01
-"""A relative offset (arcsec) at most this large counts as zero after a mark."""
+"""A relative offset (arcsec) at most this large counts as zero (none applied, or cleared by a mark)."""
 
 
 def _ra_text(coo):
@@ -219,24 +219,18 @@ class NickelTelescopePointing:
 
     def apply_offset(self, east, north):
         """
-        Offset the telescope's pointing with relative moves, then mark the
-        new position as on target, as the observer GUI's offset buttons and
-        "Mark target as centered" do.  The mark makes the offset part of the
-        pointing zero point (``POCGDX``/``POCGDY``), so later targets
-        include it.
+        Offset the telescope's pointing with relative moves, as the observer
+        GUI's offset buttons do.  The offset adds to the relative offset
+        totals (``POCRARCT``/``POCDERET``); it doesn't change the pointing
+        zero point (``POCGDX``/``POCGDY``) until the target is marked
+        centered (see :meth:`mark_centered`), and a new target clears it.
 
         The steps:
 
         - Check that movement is allowed, tracking is on (relative moves have
           no effect without it), and the telescope isn't moving
           (``POCOCMD != 1``).
-        - Read the relative offset already applied (``POCRARCT``,
-          ``POCDERET``).  The mark would fold it into the zero point along
-          with this offset, so if it is larger than
-          :data:`~nickel_focus.pointing.MAX_POINTING_OFFSET` (as after a
-          spell with tracking off, which poco records as a relative offset),
-          raise and ask for the target to be re-acquired; a smaller one is
-          logged.
+        - Read the relative offset already applied; if there is one, log it.
         - Start watching ``POCOCMD`` broadcasts, write both relative moves,
           back to back (``POCRARC``, in plate coordinates, then ``POCDERE``;
           an axis with no offset isn't written), and wait up to
@@ -246,14 +240,8 @@ class NickelTelescopePointing:
           for the totals to reach the starting ones plus the offset (within
           :data:`OFFSET_MATCH`), within :data:`OFFSET_TIMEOUT` in all.
           Waiting for both covers a second move that poco runs separately.
-        - Write ``POCGDOT``, folding the totals into ``POCGDX``/``POCGDY``,
-          and wait up to :data:`MARK_TIMEOUT` for the totals to return to
-          zero; raise if they don't.  Log the change in the zero point, on
-          the sky.  Then wait up to :data:`MARK_ON_TARGET_TIMEOUT` for the
-          telescope to report being on target (``POCOT == 0``), and warn if
-          it doesn't.
 
-        With no offset on either axis, only the mark is made.
+        With no offset on either axis, nothing is written.
 
         Parameters
         ----------
@@ -265,32 +253,76 @@ class NickelTelescopePointing:
         ------
         ValueError
             Raised if telescope movement is disabled, tracking is disabled,
-            the telescope is still moving, the offset already applied is too
-            large, the move doesn't start, fails, or doesn't finish at the
-            requested offset within :data:`OFFSET_TIMEOUT`, or the mark
-            doesn't clear the relative offsets.
+            the telescope is still moving, or the move doesn't start, fails,
+            or doesn't finish at the requested offset within
+            :data:`OFFSET_TIMEOUT`.
+        ~nickel_focus.services.base.KTLTimeoutError
+            Raised if the telescope service doesn't reply.
+        """
+        self._require_free_to_move()
+        applied = self.poco.relative_offset()
+        if np.hypot(*applied) > OFFSET_ZERO:
+            log.info(f'A relative offset of {offset_text(*applied)} is already applied; this '
+                     'offset adds to it.')
+        if east == 0 and north == 0:
+            log.info('No pointing offset to apply.')
+            return
+        log.info(f'Applying pointing offset: {offset_text(east, north)}')
+        self._relative_move(east, north, (applied[0] + east, applied[1] + north))
+        log.info('Pointing offset applied; not yet marked centered.')
+
+    def mark_centered(self):
+        """
+        Mark the telescope's current position as centered on the target, as
+        the observer GUI's "Mark target as centered" does: poco folds the
+        relative offset totals (``POCRARCT``/``POCDERET``) into the pointing
+        zero point (``POCGDX``/``POCGDY``), so later targets include them,
+        and zeroes them.
+
+        Whatever relative offset is applied is folded in -- this program's
+        offsets, the observer GUI's, or the drift poco records while tracking
+        is off -- so it is refused if there is none, or if it is larger than
+        :data:`~nickel_focus.pointing.MAX_POINTING_OFFSET`, which usually
+        means something other than a pointing correction (re-acquire the
+        target to clear it).
+
+        The steps:
+
+        - Check that movement is allowed, tracking is on, and the telescope
+          isn't moving (``POCOCMD != 1``).
+        - Read the totals; raise if they are zero or too large.
+        - Write ``POCGDOT`` and wait up to :data:`MARK_TIMEOUT` for the totals
+          to return to zero; raise if they don't.  Log the change in the zero
+          point, on the sky.  Then wait up to :data:`MARK_ON_TARGET_TIMEOUT`
+          for the telescope to report being on target (``POCOT == 0``), and
+          warn if it doesn't.
+
+        Raises
+        ------
+        ValueError
+            Raised if telescope movement is disabled, tracking is disabled,
+            the telescope is moving, no relative offset is applied, or the
+            one applied is larger than
+            :data:`~nickel_focus.pointing.MAX_POINTING_OFFSET`, or the mark
+            doesn't clear it.
         ~nickel_focus.services.base.KTLTimeoutError
             Raised if the telescope service doesn't reply.
         """
         self._require_free_to_move()
         applied = self.poco.relative_offset()
         size = np.hypot(*applied)
+        if size <= OFFSET_ZERO:
+            raise ValueError('No relative offset is applied, so there is nothing to mark.')
         if size > MAX_POINTING_OFFSET:
             raise ValueError(
-                f'A relative offset of {offset_text(*applied)} is already applied (more than '
-                f'{MAX_POINTING_OFFSET:.0f}"; e.g. from a spell with tracking off).  Marking the '
-                'target centered would add it to the pointing zero point.  Re-acquire the target '
-                'to clear it, then offset again.'
+                f'The relative offset applied, {offset_text(*applied)}, is more than '
+                f'{MAX_POINTING_OFFSET:.0f}" (e.g. drift from a spell with tracking off); marking '
+                'the target centered would add it to the pointing zero point.  Re-acquire the '
+                'target to clear it.'
             )
-        if size > OFFSET_ZERO:
-            log.info(f'A relative offset of {offset_text(*applied)} is already applied; it will '
-                     'be included in the pointing zero point too.')
-
-        log.info(f'Applying pointing offset: {offset_text(east, north)}')
-        correction = self.poco.guider_correction()
-        if east != 0 or north != 0:
-            self._relative_move(east, north, (applied[0] + east, applied[1] + north))
-        self._mark(correction)
+        log.info(f'Marking the target centered: {offset_text(*applied)} goes into the pointing '
+                 'zero point.')
+        self._mark(self.poco.guider_correction())
 
     def _relative_move(self, east, north, totals):
         """
@@ -332,7 +364,7 @@ class NickelTelescopePointing:
         """
         Mark the telescope on target (``POCGDOT``) and wait for the relative
         offsets to clear and ``POCOT`` to read ``0``; log the change in the
-        pointing zero point since ``correction`` (see :meth:`apply_offset`).
+        pointing zero point since ``correction`` (see :meth:`mark_centered`).
         """
         self.poco.mark_on_target()
         end = time.monotonic() + MARK_TIMEOUT
@@ -356,16 +388,16 @@ class NickelTelescopePointing:
 
         on_target = self.poco.on_target(timeout=MARK_ON_TARGET_TIMEOUT)
         if on_target:
-            log.info('Pointing offset applied; marked on target.')
+            log.info('Marked centered; the telescope is on target.')
         elif on_target is None:
             log.warning(
-                'Pointing offset applied, but nickelpoco.POCOT did not reply, so whether the '
-                'telescope is marked on target is unknown.'
+                'Marked centered, but nickelpoco.POCOT did not reply, so whether the telescope '
+                'is on target is unknown.'
             )
         else:
             log.warning(
-                'Pointing offset applied, but the telescope did not report being on target '
-                '(nickelpoco.POCOT) after it was marked on target.'
+                'Marked centered, but the telescope did not report being on target '
+                '(nickelpoco.POCOT) afterward.'
             )
 
 

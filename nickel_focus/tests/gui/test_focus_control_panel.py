@@ -187,8 +187,8 @@ def test_each_tab_has_the_requested_buttons(qapp):
     assert button_texts(panel.slew_tab) == sorted([
         'Browse…', 'Move to Target', 'Offset by —', 'Object', 'Pointing *', 'Focusing *',
     ]), 'the Slew tab should have its file-browse, move, offset, and three find-nearest buttons'
-    assert button_texts(panel.single_tab) == ['Acquire', 'Use current focus'], \
-        'the Single tab should have Acquire and Use current focus'
+    assert button_texts(panel.single_tab) == ['Acquire', 'Mark centered', 'Use current focus'], \
+        'the Single tab should have Acquire, Mark centered, and Use current focus'
     assert button_texts(panel.grid_tab) == ['Acquire', 'Interrupt'], \
         'the Grid tab should have Acquire and Interrupt'
     assert button_texts(panel.auto_tab) == ['Acquire', 'Interrupt'], \
@@ -750,6 +750,38 @@ def test_offset_button_is_below_move_to_target(qapp):
 
     assert rows[move_row + 1].indexOf(panel.slew_offset_button) >= 0, \
         'the offset button should be in the row directly below Move to Target'
+
+
+def test_mark_centered_is_below_single_acquire(qapp):
+    panel = FocusControlPanel()
+    layout = panel.single_acquire_button.parentWidget().layout()
+    rows = [layout.itemAt(i).layout() for i in range(layout.count())]
+    acquire_row = next(i for i, row in enumerate(rows)
+                       if row is not None and row.indexOf(panel.single_acquire_button) >= 0)
+
+    assert rows[acquire_row + 1].indexOf(panel.single_mark_button) >= 0, \
+        '"Mark centered" should be in the row directly below the Single tab\'s Acquire'
+    assert panel.single_mark_button.text() == 'Mark centered', 'the button should be labeled'
+
+
+def test_mark_centered_follows_availability_and_running(qapp):
+    panel = FocusControlPanel()
+    panel.set_running(False)
+    assert not panel.single_mark_button.isEnabled(), 'it should start disabled'
+
+    received = []
+    panel.markCenteredRequested.connect(lambda: received.append(True))
+    panel.set_mark_centered_available(True)
+    assert panel.single_mark_button.isEnabled(), 'it should be enabled when available'
+    panel.single_mark_button.click()
+    assert received == [True], 'a click should emit markCenteredRequested'
+
+    panel.set_running(True)
+    assert not panel.single_mark_button.isEnabled(), 'it should be disabled while running'
+    panel.set_running(False)
+    assert panel.single_mark_button.isEnabled(), 'it should come back when nothing runs'
+    panel.set_mark_centered_available(False)
+    assert not panel.single_mark_button.isEnabled(), 'it should be disabled when unavailable'
 
 
 def test_offset_button_starts_with_the_placeholder_and_disabled(qapp):
