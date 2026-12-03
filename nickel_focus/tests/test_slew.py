@@ -115,6 +115,17 @@ class TestNickelTelescopePointing:
         assert current.ra.hour == pytest.approx(5.5), 'the current RA should be read in hours'
         assert current.dec.deg == pytest.approx(30.25), 'the current Dec should be read in degrees'
 
+    def test_commanded(self, fake_telescope):
+        fake_telescope.keyword('nickelpoco', 'POCRAC').value = '00:30:48.78'
+        fake_telescope.keyword('nickelpoco', 'POCDECC').value = '-28:06:42.4'
+
+        commanded = slew.NickelTelescopePointing(NickelPoco()).commanded
+
+        assert commanded.ra.hour == pytest.approx(0.51355, abs=1e-5), \
+            'the commanded RA should be read from POCRAC, in hours'
+        assert commanded.dec.deg == pytest.approx(-28.11178, abs=1e-5), \
+            'the commanded Dec should be read from POCDECC, keeping its sign'
+
     def test_slew_writes_binary_radians(self, fake_telescope):
         telescope = slew.NickelTelescopePointing(NickelPoco())
 

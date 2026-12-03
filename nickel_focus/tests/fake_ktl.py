@@ -403,6 +403,8 @@ class Simulator:
         define(poco, 'POCRAT', '00:00:00.00')
         define(poco, 'POCDECT', '+00:00:00.0')
         define(poco, 'POCOBJNA', '')
+        define(poco, 'POCRAC', '00:00:00.00')
+        define(poco, 'POCDECC', '+00:00:00.0')
         define(poco, 'POCOCMD', 0)
         define(poco, 'POCSECPA', focus)
         define(poco, 'POCSECPD', focus, on_write=self._on_focus)
@@ -461,6 +463,7 @@ class Simulator:
     @ra.setter
     def ra(self, hours):
         self._set('nickelpoco', 'POCORAA', _sexagesimal(hours, 'hourangle', 2))
+        self._update_commanded()
 
     @property
     def dec(self):
@@ -470,6 +473,22 @@ class Simulator:
     @dec.setter
     def dec(self, degrees):
         self._set('nickelpoco', 'POCODECA', _sexagesimal(degrees, 'deg', 1))
+        self._update_commanded()
+
+    def _update_commanded(self):
+        """
+        Set the commanded position (``POCRAC``/``POCDECC``) to the actual one
+        plus the relative offset totals.  Unlike poco, the simulation has a
+        single frame, and the actual position doesn't follow relative moves,
+        so the commanded position is where the telescope would be.
+        """
+        poco = 'nickelpoco'
+        east = float(self.keyword(poco, 'POCRARCT').value)  # radians, plate (on sky)
+        north = float(self.keyword(poco, 'POCDERET').value)
+        dec = self.dec + np.degrees(north)
+        ra = self.ra + Angle(east / np.cos(np.radians(self.dec)), unit='rad').hour
+        self._set(poco, 'POCRAC', _sexagesimal(ra % 24, 'hourangle', 2))
+        self._set(poco, 'POCDECC', _sexagesimal(dec, 'deg', 1))
 
     @property
     def movement_allowed(self):
@@ -527,8 +546,9 @@ class Simulator:
 
     def _move(self):
         """
-        Move to the target (``POCRAT``/``POCDECT``): ``POCOCMD`` and ``POCOT``
-        read ``1``, then ``0`` (or ``-1``) once waited for.  If the telescope
+        Move to the target (``POCRAT``/``POCDECT``), clearing the relative
+        offsets: ``POCOCMD`` and ``POCOT`` read ``1``, then ``0`` (or ``-1``)
+        once waited for.  If the telescope
         is already on the target and not :attr:`moves_to_same_target`,
         nothing changes.
         """
@@ -543,8 +563,13 @@ class Simulator:
             return
         self.slew_calls.append((ra, dec))
         result = 0 if self.reaches_target else -1
+        # A new target clears the relative offsets, as in poco.
+        self._set(poco, 'POCRARCT', 0.)
+        self._set(poco, 'POCDERET', 0.)
         if self.reaches_target:
             self.ra, self.dec = ra, dec
+        else:
+            self._update_commanded()
         self._set(poco, 'POCOCMD', 1, pending=[result])
         self._set(poco, 'POCOT', 1, pending=[result])
 
@@ -566,6 +591,7 @@ class Simulator:
                 offset = float(self.keyword(poco, total).value) * scale
                 self._set(poco, correction, float(self.keyword(poco, correction).value) + offset)
                 self._set(poco, total, 0.)
+            self._update_commanded()
         self._set(poco, 'POCOT', 1, pending=[0] if self.marks_on_target else [])
 
     def _on_relative_move(self, name):
@@ -587,6 +613,7 @@ class Simulator:
             return
         total = self.keyword(poco, 'POCRARCT' if name == 'POCRARC' else 'POCDERET')
         self._set(poco, total.name, float(total.value) + float(keyword.value))
+        self._update_commanded()
         ocmd = self.keyword(poco, 'POCOCMD')
         if ocmd.value != 1:
             self._set(poco, 'POCOCMD', 1, pending=[0 if self.relative_move_succeeds else -1])
@@ -608,6 +635,7 @@ class Simulator:
         for name, arcsec in (('POCRARCT', east), ('POCDERET', north)):
             total = self.keyword(poco, name)
             self._set(poco, name, float(total.value) + Angle(arcsec, unit='arcsec').radian)
+        self._update_commanded()
         self._set(poco, 'POCOT', 1)
 
     def _on_expose(self, value):

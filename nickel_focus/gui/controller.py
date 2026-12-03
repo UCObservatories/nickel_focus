@@ -133,7 +133,7 @@ class Controller(QtCore.QObject):
     POSITION_REDRAW_MS = 200
     """
     The shortest interval, in milliseconds, between redraws of the Slew tab's
-    current position, however often ``POCORAA``/``POCODECA`` broadcast.
+    current position, however often ``POCRAC``/``POCDECC`` broadcast.
     """
 
     def __init__(self, window, parent=None, force_enable_hardware_tabs=False):
@@ -598,7 +598,8 @@ class Controller(QtCore.QObject):
 
         The name is used only if the Slew tab's target coordinates are within
         :attr:`MAX_TARGET_OFFSET_ARCMIN` of the telescope's current position
-        (its latest ``POCORAA``/``POCODECA`` broadcast).  Otherwise -- or if
+        (its latest ``POCRAC``/``POCDECC`` broadcast: the commanded position,
+        in the same catalog frame as the target).  Otherwise -- or if
         the two can't be compared -- the object stays ``'unknown'`` and a
         warning is logged; the Slew tab's name is left as it is.  With no
         target name, the object is ``'unknown'``.
@@ -640,12 +641,12 @@ class Controller(QtCore.QObject):
 
     def _current_pointing(self):
         """
-        The telescope's current position from the latest ``POCORAA``/
-        ``POCODECA`` broadcasts, or None if there are none or they can't be
-        parsed.
+        The telescope's current position from the latest ``POCRAC``/
+        ``POCDECC`` broadcasts, or None if there are none or they can't be
+        parsed (see :meth:`_show_current_position` for why these keywords).
         """
-        ra = self._latest.get(('nickelpoco', 'POCORAA'))
-        dec = self._latest.get(('nickelpoco', 'POCODECA'))
+        ra = self._latest.get(('nickelpoco', 'POCRAC'))
+        dec = self._latest.get(('nickelpoco', 'POCDECC'))
         if ra is None or dec is None:
             return None
         try:
@@ -674,12 +675,14 @@ class Controller(QtCore.QObject):
             self._fail('Could not find nearest target: no ktl connection is available.')
             return
         try:
+            # The commanded position (POCRAC/POCDECC) is in the starlist's
+            # catalog frame; the actual one is 10-20 arcmin away in poco's.
             name, ra, dec = slew.find_nearest_target(
-                self.telescope.current, obj_search_str=obj_search_str, file=file
+                self.telescope.commanded, obj_search_str=obj_search_str, file=file
             )
         except Exception as e:
             # Not just bad starlists (ValueError/FileNotFoundError): reading
-            # the telescope's current position can also fail.
+            # the telescope's position can also fail.
             self._fail(f'Could not find nearest target: {e}', e)
             return
         ra_text = ra.to_string(unit='hourangle', sep=':', pad=True, precision=2)
@@ -1253,13 +1256,24 @@ class Controller(QtCore.QObject):
 
     def _show_current_position(self):
         """
-        Show the latest ``POCORAA``/``POCODECA`` values on the Slew tab's live
+        Show the latest ``POCRAC``/``POCDECC`` values on the Slew tab's live
         "current position" display, or "—" if there are none yet (e.g. no
         telescope connection) or they can't be parsed.  A value that can't be
         parsed is logged as a warning, once per run of bad values.
+
+        ``POCRAC``/``POCDECC`` are the commanded position in the catalog frame
+        of the targets (J2000): the target plus any relative offset applied.
+        So after a slew the display matches the target the observer entered.
+        The actual position, ``POCORAA``/``POCODECA``, is in poco's apparent
+        frame, which differs from the catalog one by precession, the pointing
+        zero point (``POCGDX``/``POCGDY``), and refraction -- some 10-20
+        arcminutes.  With tracking on, ``POCRAC``/``POCDECC`` broadcast only
+        when the command changes (a new target or offset), so the display
+        jumps to a new target when the slew starts rather than following the
+        telescope there.
         """
-        ra = self._latest.get(('nickelpoco', 'POCORAA'))
-        dec = self._latest.get(('nickelpoco', 'POCODECA'))
+        ra = self._latest.get(('nickelpoco', 'POCRAC'))
+        dec = self._latest.get(('nickelpoco', 'POCDECC'))
         if ra is None or dec is None:
             self.window.control_panel.set_current_position('—', '—')
             return
@@ -1376,7 +1390,7 @@ _INDICATOR_KEYWORDS = {
 _INDICATOR_KEYWORDS['nickelpoco', 'POCSECPA'] = ('focus',)
 
 # The Slew tab's current position.
-_POSITION_KEYWORDS = {('nickelpoco', 'POCORAA'), ('nickelpoco', 'POCODECA')}
+_POSITION_KEYWORDS = {('nickelpoco', 'POCRAC'), ('nickelpoco', 'POCDECC')}
 
 # The relative offset totals, which enable "Mark centered".
 _OFFSET_KEYWORDS = {('nickelpoco', 'POCRARCT'), ('nickelpoco', 'POCDERET')}
@@ -1388,7 +1402,7 @@ _EXPOSURE_KEYWORDS = {
 
 # Every keyword the Controller subscribes to (all of the above), by service.
 _POCO_DISPLAY_KEYWORDS = (
-    'POCSTOP', 'POCTRCK', 'POCOT', 'POCSECLK', 'POCSECPA', 'POCORAA', 'POCODECA',
+    'POCSTOP', 'POCTRCK', 'POCOT', 'POCSECLK', 'POCSECPA', 'POCRAC', 'POCDECC',
     'POCRARCT', 'POCDERET',
 )
 _CAM_DISPLAY_KEYWORDS = ('EXPSTATE', 'EXPOSURE', 'AMPCONF', 'BINNING')

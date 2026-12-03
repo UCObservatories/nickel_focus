@@ -37,8 +37,8 @@ def target(args, poco):
     """The target's name and J2000 SkyCoord."""
     if args.ra is not None:
         return 'given', SkyCoord(args.ra, args.dec, unit=('hourangle', 'deg'), frame='icrs')
-    current = slew.NickelTelescopePointing(poco).current
-    name, ra, dec = slew.find_nearest_target(current, obj_search_str=args.name, file=args.file)
+    commanded = slew.NickelTelescopePointing(poco).commanded
+    name, ra, dec = slew.find_nearest_target(commanded, obj_search_str=args.name, file=args.file)
     return str(name), SkyCoord(ra, dec, frame='icrs')
 
 

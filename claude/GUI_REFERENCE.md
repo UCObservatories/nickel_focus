@@ -147,8 +147,8 @@ values:
   target RA/Dec fields. `Controller._name_object` sets it on each new
   sequence or standalone exposure, but only if the Slew tab's target
   coordinates are within `Controller.MAX_TARGET_OFFSET_ARCMIN` (2') of the
-  telescope's current position (its latest `POCORAA`/`POCODECA`
-  broadcast); otherwise, or if the two can't be compared, it logs a warning
+  telescope's commanded position (its latest `POCRAC`/`POCDECC`
+  broadcast, in the same catalog frame as the target); otherwise, or if the two can't be compared, it logs a warning
   and leaves the object `'unknown'` (`FocusSequence.object_name`'s default,
   which the CLI uses) -- without changing the Slew tab's name.
 - The image panel's **Exposure** drop-down lists each exposure as
@@ -353,7 +353,11 @@ implementation history.
   polling. The Controller subscribes (`KTLService.subscribe`) to the
   keywords behind the status indicators (`POCSTOP`, `POCTRCK`, `POCOT`,
   `POCSECLK` plus the focus value `POCSECPA`, `EXPSTATE`), the Slew tab's
-  live position display (`POCORAA`, `POCODECA`), and the exposure fields
+  live position display (`POCRAC`, `POCDECC`: the commanded position, in
+  the catalog frame of the target fields, so it matches the target after a
+  slew; the actual position `POCORAA`/`POCODECA` is in poco's apparent
+  frame, 10-20′ away), the relative offset totals (`POCRARCT`, `POCDERET`,
+  for "Mark centered"), and the exposure fields
   (`EXPOSURE`, `AMPCONF`, `BINNING`; see above). `ktl` calls back on its
   own thread with each broadcast (and each completed read, which also
   delivers the current values at startup);
@@ -500,3 +504,4 @@ tagging releases, it holds the short commit hash current as of each entry.
 | `5842e5a` | 2026-12-02 | Move to Target now waits for the move to finish (`POCOCMD`) and no longer refuses while an offset is applied; "Offset by ..." uses relative moves and a mark, and refuses (asking to re-acquire) with more than 300″ of offset already applied. |
 | `45b952f` | 2026-12-02 | "Offset by ..." no longer marks the target centered: the new Single-tab "Mark centered" button (below Acquire) does, enabled only after an offset from this GUI while the relative offset totals are non-zero; it refuses more than 300″. |
 | (uncommitted) | 2026-12-02 | Move to Target sets poco's object name (`POCOBJNA`, shown by the observer GUI) to the Slew tab's target Name, if there is one. |
+| (uncommitted) | 2026-12-02 | The Slew tab's current position shows the commanded position (`POCRAC`/`POCDECC`), in the targets' catalog frame, instead of the apparent actual position (`POCORAA`/`POCODECA`); the object-name check compares against it too, so it no longer fails by the frame difference, and "Find nearest" searches from it. |

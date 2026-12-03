@@ -79,7 +79,7 @@ class NickelSlewToNearest(scriptbase.ScriptBase):
         telescope = slew.NickelTelescopePointing(NickelPoco(read_only=args.dry_run))
 
         target_name, target_ra, target_dec = slew.find_nearest_target(
-            telescope.current, obj_search_str=args.search, file=args.starlist
+            telescope.commanded, obj_search_str=args.search, file=args.starlist
         )
         log.info(f'Nearest object is: {target_name} at RA={target_ra}, Dec={target_dec}')
 

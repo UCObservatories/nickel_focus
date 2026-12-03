@@ -106,6 +106,21 @@ class NickelTelescopePointing:
         """
         return self.poco.pointing()
 
+    @property
+    def commanded(self):
+        """
+        The telescope's commanded position, in the catalog frame of the
+        targets (see
+        :meth:`~nickel_focus.services.nickelpoco.NickelPoco.commanded`): the
+        position to compare with a target, or to search a catalog from.
+
+        Returns
+        -------
+        astropy.coordinates.SkyCoord
+            The commanded RA/Dec.
+        """
+        return self.poco.commanded()
+
     def slew_to(self, ra, dec, name=None):
         """
         Slew the telescope to a new target, and wait for it to arrive.
@@ -418,13 +433,14 @@ class NickelTelescopePointing:
 
 def find_nearest_target(telescope_coo, obj_search_str=None, file=None):
     """
-    Find the starlist target nearest the telescope's current pointing.
+    Find the starlist target nearest the telescope's position.
 
     Parameters
     ----------
     telescope_coo
         The position to measure separations from, typically
-        :attr:`~nickel_focus.slew.NickelTelescopePointing.current`.
+        :attr:`~nickel_focus.slew.NickelTelescopePointing.commanded` (in the
+        same catalog frame as the starlist).
     obj_search_str
         If given, only targets whose name contains this substring are
         considered; if ``None``, every target in the file is considered.
