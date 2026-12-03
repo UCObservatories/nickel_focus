@@ -36,20 +36,21 @@ kpython3 -m check_precession --ra 20:45:00 --dec +35:00:00 --refactor a --go
 
 kpython3 -m watch_keywords --set motion
 modify -s nickelpoco POCMVFIN=1
+kpython3 -m check_precession --ra 20:45:00 --dec +35:00:00 --refactor a --go
 
 --- 1C ---
 
 kpython3 -m watch_keywords --set motion
-check_guider_offset --east 10 --refactor --undo --go
+kpython3 -m check_guider_offset --east 10 --refactor --undo --go
 
 kpython3 -m watch_keywords --set motion
-check_guider_offset --east 0 --north 10 --refactor --undo --go
+kpython3 -m check_guider_offset --east 0 --north 10 --refactor --undo --go
 
 kpython3 -m watch_keywords --set motion
-check_guider_offset --east 5 --north 5 --refactor --undo --go
+kpython3 -m check_guider_offset --east 5 --north 5 --refactor --undo --go
 
 kpython3 -m watch_keywords --set motion
-check_guider_offset --east 10 --mark --undo --go
+kpython3 -m check_guider_offset --east 10 --mark --undo --go
 
 --- 1D ---
 
