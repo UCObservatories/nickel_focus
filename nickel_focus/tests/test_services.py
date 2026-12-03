@@ -78,8 +78,8 @@ def test_unknown_keyword_is_a_ktl_error(fake_telescope):
 
 
 @pytest.mark.parametrize('service, names', [
-    ('nickelpoco', ('POCSTOP', 'POCTRCK', 'POCOT', 'POCSECLK', 'POCSECPA', 'POCORAA',
-                    'POCODECA', 'POCHEART')),
+    ('nickelpoco', ('POCSTOP', 'POCTRCK', 'POCOT', 'POCSECLK', 'POCSECPA', 'POCRAA',
+                    'POCDECA', 'POCHEART')),
     ('nscicam', ('EXPSTATE', 'FITSFILE', 'EXPOSURE', 'AMPCONF', 'BINNING', 'DISP0CLK')),
 ])
 def test_services_monitor_and_prime_with_a_timeout(fake_hardware, service, names):
@@ -169,6 +169,18 @@ def test_pointing(fake_telescope):
 
     assert coo.ra.hour == pytest.approx(5.5), 'the RA should be read in hours'
     assert coo.dec.deg == pytest.approx(-30.25), 'the Dec should be read in degrees, with its sign'
+
+
+
+def test_observed_pointing(fake_telescope):
+    fake_telescope.keyword('nickelpoco', 'POCORAA').value = '05:31:30.00'
+    fake_telescope.keyword('nickelpoco', 'POCODECA').value = '-30:05:00.0'
+
+    coo = NickelPoco().observed_pointing()
+
+    assert coo.ra.hour == pytest.approx(5.525), 'the observed RA should be read from POCORAA'
+    assert coo.dec.deg == pytest.approx(-30.08333, abs=1e-5), \
+        'the observed Dec should be read from POCODECA, with its sign'
 
 
 # -- read-only services --------------------------------------------------------

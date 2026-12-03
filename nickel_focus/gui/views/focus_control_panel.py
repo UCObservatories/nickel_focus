@@ -1357,7 +1357,7 @@ class FocusControlPanel(QtWidgets.QWidget):
     def set_current_position(self, ra_text, dec_text):
         """
         Update the Slew tab's live "current position" display: the
-        telescope's commanded position, in the same (catalog) frame as the
+        telescope's actual position, in the same (catalog) frame as the
         target fields.
 
         Parameters

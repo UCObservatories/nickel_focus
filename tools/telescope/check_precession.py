@@ -37,8 +37,8 @@ def target(args, poco):
     """The target's name and J2000 SkyCoord."""
     if args.ra is not None:
         return 'given', SkyCoord(args.ra, args.dec, unit=('hourangle', 'deg'), frame='icrs')
-    commanded = slew.NickelTelescopePointing(poco).commanded
-    name, ra, dec = slew.find_nearest_target(commanded, obj_search_str=args.name, file=args.file)
+    current = slew.NickelTelescopePointing(poco).current
+    name, ra, dec = slew.find_nearest_target(current, obj_search_str=args.name, file=args.file)
     return str(name), SkyCoord(ra, dec, frame='icrs')
 
 
@@ -88,16 +88,17 @@ def main():
     _common.plan(args, [
         f'Slew to {name!r}: its J2000 coordinates written to POCRAD/POCDECD, waiting on '
         'POCOCMD, as the focus GUI does (slew_to).',
-        'Compare the telescope position (POCORAA/POCODECA) with the J2000 and apparent '
-        'coordinates.',
+        'Compare the telescope position, actual (POCRAA/POCDECA) and observed '
+        '(POCORAA/POCODECA), with the J2000 and apparent coordinates.',
     ])
     telescope = slew.NickelTelescopePointing(poco)
     _common.timed('Slew', telescope.slew_to, j2000.ra, j2000.dec,
                   name=None if args.ra is not None else name)
-    position = telescope.current
-    show('telescope (POCORAA/DECA)', position)
-    log.info(f'  from J2000:    {position.separation(j2000).arcmin:.2f} arcmin')
-    log.info(f'  from apparent: {position.separation(apparent_values).arcmin:.2f} arcmin')
+    for label, position in (('telescope (POCRAA/DECA)', telescope.current),
+                            ('telescope (POCORAA/ODECA)', poco.observed_pointing())):
+        show(label, position)
+        log.info(f'  from J2000:    {position.separation(j2000).arcmin:.2f} arcmin')
+        log.info(f'  from apparent: {position.separation(apparent_values).arcmin:.2f} arcmin')
     log.info('Now take an image to see where the star actually is.')
 
 

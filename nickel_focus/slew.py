@@ -96,8 +96,10 @@ class NickelTelescopePointing:
     @property
     def current(self):
         """
-        The telescope's current pointing (see
-        :meth:`~nickel_focus.services.nickelpoco.NickelPoco.pointing`).
+        The telescope's current pointing, in the same catalog frame as the
+        targets (see
+        :meth:`~nickel_focus.services.nickelpoco.NickelPoco.pointing`): the
+        position to compare with a target, or to search a catalog from.
 
         Returns
         -------
@@ -105,21 +107,6 @@ class NickelTelescopePointing:
             The current RA/Dec.
         """
         return self.poco.pointing()
-
-    @property
-    def commanded(self):
-        """
-        The telescope's commanded position, in the catalog frame of the
-        targets (see
-        :meth:`~nickel_focus.services.nickelpoco.NickelPoco.commanded`): the
-        position to compare with a target, or to search a catalog from.
-
-        Returns
-        -------
-        astropy.coordinates.SkyCoord
-            The commanded RA/Dec.
-        """
-        return self.poco.commanded()
 
     def slew_to(self, ra, dec, name=None):
         """
@@ -439,7 +426,7 @@ def find_nearest_target(telescope_coo, obj_search_str=None, file=None):
     ----------
     telescope_coo
         The position to measure separations from, typically
-        :attr:`~nickel_focus.slew.NickelTelescopePointing.commanded` (in the
+        :attr:`~nickel_focus.slew.NickelTelescopePointing.current` (in the
         same catalog frame as the starlist).
     obj_search_str
         If given, only targets whose name contains this substring are

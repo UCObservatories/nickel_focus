@@ -455,32 +455,24 @@ def test_current_position_follows_the_telescope(qapp, fake_telescope):
         'the display should follow a broadcast Dec change'
 
 
-def test_current_position_is_the_commanded_catalog_position(qapp, fake_telescope):
-    # Poco's actual position (POCORAA/POCODECA) is in its apparent frame,
-    # some 10-20 arcmin from the catalog frame of the target fields.
+def test_current_position_is_the_actual_catalog_position(qapp, fake_telescope):
+    # Poco's observed position (POCORAA/POCODECA) is some 10-20 arcmin from the
+    # catalog frame of the target fields; its commanded one (POCRAC/POCDECC)
+    # doesn't follow the telescope as it moves.
     window = MainWindow()
     controller = Controller(window)
-    fake_telescope.keyword('nickelpoco', 'POCRAC').value = '00:30:48.78'
-    fake_telescope.keyword('nickelpoco', 'POCDECC').value = '28:06:42.4'
+    fake_telescope.keyword('nickelpoco', 'POCRAA').value = '00:30:48.78'
+    fake_telescope.keyword('nickelpoco', 'POCDECA').value = '28:06:42.4'
     fake_telescope.keyword('nickelpoco', 'POCORAA').value = '00:32:34.26'
     fake_telescope.keyword('nickelpoco', 'POCODECA').value = '28:20:42.9'
+    fake_telescope.keyword('nickelpoco', 'POCRAC').value = '05:00:00.00'
+    fake_telescope.keyword('nickelpoco', 'POCDECC').value = '10:00:00.0'
     _deliver_broadcasts(controller)
     panel = window.control_panel
 
     assert (panel.slew_current_ra_label.text(), panel.slew_current_dec_label.text()) == \
         ('00:30:48.78', '+28:06:42.40'), \
-        'the display should show the commanded catalog position, not the apparent one'
-
-
-def test_current_position_includes_a_relative_offset(qapp, fake_telescope):
-    fake_telescope.ra, fake_telescope.dec = 5.5, 30.25
-    window = MainWindow()
-    controller = Controller(window)
-    fake_telescope.add_relative_offset(0., 36.)  # e.g. an observer-GUI offset
-    _deliver_broadcasts(controller)
-
-    assert window.control_panel.slew_current_dec_label.text() == '+30:15:36.00', \
-        'the display should follow the commanded position, offsets included'
+        'the display should show the actual position in the catalog frame (POCRAA/POCDECA)'
 
 
 def test_current_position_redraws_are_rate_limited(qapp, fake_telescope, monkeypatch):
@@ -503,12 +495,12 @@ def test_unparseable_position_is_logged_once(qapp, caplog, fake_telescope):
     window = MainWindow()
     controller = Controller(window)
     _deliver_broadcasts(controller)
-    rac = fake_telescope.keyword('nickelpoco', 'POCRAC')
+    raa = fake_telescope.keyword('nickelpoco', 'POCRAA')
 
     with caplog.at_level(logging.INFO, logger='nickel_focus'):
-        rac.value = 'garbage'
+        raa.value = 'garbage'
         _deliver_broadcasts(controller)
-        rac.value = 'more garbage'
+        raa.value = 'more garbage'
         _deliver_broadcasts(controller)
 
     warnings = [r for r in caplog.records if 'current telescope position' in r.getMessage()]
@@ -669,9 +661,9 @@ def test_find_nearest_pointing_populates_target_fields(qapp, fake_telescope):
         'the found target name should be reported'
 
 
-def test_find_nearest_searches_from_the_commanded_position(qapp, fake_telescope):
-    fake_telescope.ra, fake_telescope.dec = 0.5, 29.75  # commanded: near Pointing00
-    fake_telescope.keyword('nickelpoco', 'POCORAA').value = '12:00:00.00'  # actual: far away
+def test_find_nearest_searches_from_the_catalog_position(qapp, fake_telescope):
+    fake_telescope.ra, fake_telescope.dec = 0.5, 29.75  # actual, catalog frame: near Pointing00
+    fake_telescope.keyword('nickelpoco', 'POCORAA').value = '12:00:00.00'  # observed: far away
     fake_telescope.keyword('nickelpoco', 'POCODECA').value = '-20:00:00.0'
     window = MainWindow()
     controller = Controller(window)
@@ -679,7 +671,7 @@ def test_find_nearest_searches_from_the_commanded_position(qapp, fake_telescope)
     controller.find_nearest_pointing()
 
     assert window.control_panel.get_target_name() == 'Pointing00', \
-        'the search should start from the commanded position (POCRAC/POCDECC), not the actual one'
+        'the search should start from the catalog-frame position (POCRAA/POCDECA), not POCORAA'
 
 
 def test_find_nearest_focus_populates_target_fields(qapp, fake_telescope):
@@ -1238,8 +1230,8 @@ def test_sequence_object_is_the_found_target(qapp, fake_hardware):
 
 
 def test_object_name_ignores_the_apparent_frame(qapp, fake_hardware):
-    # At the telescope the actual position (POCORAA/POCODECA) is ~15 arcmin
-    # from the catalog target; the commanded one (POCRAC/POCDECC) matches it.
+    # At the telescope the observed position (POCORAA/POCODECA) is ~15 arcmin
+    # from the catalog target; the catalog-frame one (POCRAA/POCDECA) matches it.
     window = MainWindow()
     controller = Controller(window)
     sim = fake_hardware['sim']
@@ -1252,7 +1244,7 @@ def test_object_name_ignores_the_apparent_frame(qapp, fake_hardware):
     _run_grid(controller, window)
 
     assert sim.keyword('nscicam', 'OBJECT').writes[0] == f'{name}: focus=340.0', \
-        'the target check should use the commanded catalog position, not the apparent one'
+        'the target check should use the catalog-frame position, not the observed one'
 
 
 def test_an_edited_name_is_recorded(qapp, fake_hardware):
@@ -1321,7 +1313,7 @@ def test_object_is_unknown_without_a_position_to_compare(qapp, caplog, fake_hard
     window = MainWindow()
     controller = Controller(window)
     window.control_panel.show_nearest_target('00:30:00.00', '+28:00:00.00', 'Focusing00')
-    controller._latest.pop(('nickelpoco', 'POCRAC'), None)  # no position received
+    controller._latest.pop(('nickelpoco', 'POCRAA'), None)  # no position received
 
     with caplog.at_level(logging.INFO, logger='nickel_focus'):
         _run_grid(controller, window)

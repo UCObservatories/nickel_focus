@@ -398,6 +398,8 @@ class Simulator:
         define(poco, 'POCOT', 0)
         define(poco, 'POCORAA', '00:00:00.00')
         define(poco, 'POCODECA', '+00:00:00.0')
+        define(poco, 'POCRAA', '00:00:00.00')
+        define(poco, 'POCDECA', '+00:00:00.0')
         define(poco, 'POCRAD', '00:00:00.00')
         define(poco, 'POCDECD', '+00:00:00.0', on_write=self._on_slew)
         define(poco, 'POCRAT', '00:00:00.00')
@@ -457,22 +459,26 @@ class Simulator:
 
     @property
     def ra(self):
-        """The telescope's actual RA in hours (``POCORAA``)."""
-        return Angle(self.keyword('nickelpoco', 'POCORAA').value, unit='hourangle').hour
+        """The telescope's actual RA in hours (``POCRAA``)."""
+        return Angle(self.keyword('nickelpoco', 'POCRAA').value, unit='hourangle').hour
 
     @ra.setter
     def ra(self, hours):
+        # The simulation has a single frame: the actual position is the same
+        # in the catalog (POCRAA) and observed (POCORAA) keywords.
         self._set('nickelpoco', 'POCORAA', _sexagesimal(hours, 'hourangle', 2))
+        self._set('nickelpoco', 'POCRAA', _sexagesimal(hours, 'hourangle', 2))
         self._update_commanded()
 
     @property
     def dec(self):
-        """The telescope's actual Dec in degrees (``POCODECA``)."""
-        return Angle(self.keyword('nickelpoco', 'POCODECA').value, unit='deg').deg
+        """The telescope's actual Dec in degrees (``POCDECA``)."""
+        return Angle(self.keyword('nickelpoco', 'POCDECA').value, unit='deg').deg
 
     @dec.setter
     def dec(self, degrees):
         self._set('nickelpoco', 'POCODECA', _sexagesimal(degrees, 'deg', 1))
+        self._set('nickelpoco', 'POCDECA', _sexagesimal(degrees, 'deg', 1))
         self._update_commanded()
 
     def _update_commanded(self):

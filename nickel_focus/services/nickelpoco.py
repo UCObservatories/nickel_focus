@@ -22,8 +22,12 @@ class NickelPoco(KTLService):
     - ``POCOT``: on target (``0``), not there yet (``1``), or failed to get
       there (``-1``).  It reads ``1`` whenever a relative offset is
       applied, until a mark or a new target.
-    - ``POCORAA``/``POCODECA``: the actual RA (hours) and Dec (degrees),
-      sexagesimal in ascii.
+    - ``POCRAA``/``POCDECA``: the actual RA (hours) and Dec (degrees), from
+      the encoders, in the mean (catalog) frame of the targets; sexagesimal
+      in ascii.
+    - ``POCORAA``/``POCODECA``: the actual position in poco's observed
+      (apparent) frame: precessed to the date, with the pointing zero point
+      and refraction, 10-20 arcmin from the catalog frame.
     - ``POCRAD``/``POCDECD``: the desired RA and Dec.  Always written as
       binary values, in radians -- the keywords' native unit -- so that how
       the service would parse an ascii value never matters.  (Not
@@ -32,8 +36,6 @@ class NickelPoco(KTLService):
       starts one move.
     - ``POCRAT``/``POCDECT``: the target RA (hours) and Dec (degrees),
       sexagesimal in ascii.
-    - ``POCRAC``/``POCDECC``: the commanded RA and Dec, likewise: the target
-      plus any relative offset, in the targets' catalog frame.
     - ``POCOBJNA``: the name of the object poco is pointing at, as other
       programs (e.g. the observer GUI) show it.  Any string, spaces
       included; writing it changes nothing else.
@@ -73,7 +75,7 @@ class NickelPoco(KTLService):
 
     service = 'nickelpoco'
     monitored = (
-        'POCSTOP', 'POCTRCK', 'POCOT', 'POCSECLK', 'POCSECPA', 'POCORAA', 'POCODECA',
+        'POCSTOP', 'POCTRCK', 'POCOT', 'POCSECLK', 'POCSECPA', 'POCRAA', 'POCDECA',
     )
     heartbeat = 'POCHEART'
     # Provisional: generous until POCHEART's broadcast interval is measured
@@ -113,10 +115,9 @@ class NickelPoco(KTLService):
 
     def pointing(self):
         """
-        The telescope's current pointing, from ``POCORAA``/``POCODECA``: its
-        actual position, in poco's apparent frame (precessed to the date, with
-        the pointing zero point and refraction), 10-20 arcmin from the
-        catalog frame of the targets (see :meth:`commanded`).
+        The telescope's current pointing, from ``POCRAA``/``POCDECA``: its
+        actual position, from the encoders, in the same mean (catalog) frame
+        as the targets, so it can be compared with them directly.
 
         Returns
         -------
@@ -124,22 +125,23 @@ class NickelPoco(KTLService):
             The current RA/Dec.
         """
         return SkyCoord(
-            ra=self.read('POCORAA'), dec=self.read('POCODECA'), unit=('hourangle', 'deg')
+            ra=self.read('POCRAA'), dec=self.read('POCDECA'), unit=('hourangle', 'deg')
         )
 
-    def commanded(self):
+    def observed_pointing(self):
         """
-        The telescope's commanded position, from ``POCRAC``/``POCDECC``: the
-        target plus any relative offset, in the catalog frame of the targets
-        (J2000), unlike :meth:`pointing`.
+        The telescope's current pointing in poco's observed (apparent) frame,
+        from ``POCORAA``/``POCODECA``: precessed to the date, with the
+        pointing zero point (``POCGDX``/``POCGDY``) and refraction, 10-20
+        arcmin from :meth:`pointing`.
 
         Returns
         -------
         :class:`~astropy.coordinates.SkyCoord`
-            The commanded RA/Dec.
+            The observed RA/Dec.
         """
         return SkyCoord(
-            ra=self.read('POCRAC'), dec=self.read('POCDECC'), unit=('hourangle', 'deg')
+            ra=self.read('POCORAA'), dec=self.read('POCODECA'), unit=('hourangle', 'deg')
         )
 
     def target(self):

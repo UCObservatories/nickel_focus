@@ -35,8 +35,8 @@ subscribing may show what a GUI writes; if one can't be subscribed to, the
 recorder says so and carries on.
 """
 
-ACTUAL = ['POCORAA', 'POCODECA', 'POCENXER', 'POCENYER', 'POCRMS']
-"""The actual position and position errors.  They broadcast continually."""
+ACTUAL = ['POCRAA', 'POCDECA', 'POCORAA', 'POCODECA', 'POCENXER', 'POCENYER', 'POCRMS']
+"""The actual position (catalog and observed frames) and position errors.  They broadcast continually."""
 
 FOCUS = ['POCSECLK', 'POCSECPD', 'POCSECPA', 'POCSMNH', 'POCPADBS']
 """The secondary's lock, demand and position; whether it needs homing; its paddle buttons."""
