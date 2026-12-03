@@ -441,3 +441,52 @@ kpython3 -m show_state
 Log: show_state-20261202-171332.log
 
 
+--------------------
+
+After incorporating all the testing results and editing the code.
+
+- Using the observer GUI, moved to a new set of coordinates: 01:00:00.0, +33:05:55
+
+
+Started the key watcher
+
+kpython3 -m watch_keywords --set all
+
+- Use the GUI to find the nearest pointing star and acquire it
+	- Found Focusing00 - Object Name is "given", not Focusing00
+
+- Use check_offset to offset by 5" E and 5" N.
+	- Completed successfully at ~239s
+
+- Offset the telescope manually by 320" east
+	- Completed successfully at ~329s
+
+- Use check_offset to offset by 5" E and mark
+	- Offset completed successfully at ~396s
+	- Then threw an error when attempting to mark
+
+[ERROR] - ValueError: The relative offset applied, 325.0″ E, 0.0″ N, is more than 300" (e.g. drift from a spell with tracking off); marking the target centered would add it to the pointing zero point.  Re-acquire the target to clear it.
+Traceback (most recent call last):
+  File "<frozen runpy>", line 198, in _run_module_as_main
+  File "<frozen runpy>", line 88, in _run_code
+  File "/home/user/westfall/nickel_focus/tools/telescope/check_offset.py", line 104, in <module>
+    main()
+  File "/home/user/westfall/nickel_focus/tools/telescope/check_offset.py", line 95, in main
+    offset(poco, recorder, args.east, args.north, args.mark)
+  File "/home/user/westfall/nickel_focus/tools/telescope/check_offset.py", line 49, in offset
+    _common.timed('  mark_centered', telescope.mark_centered)
+  File "/home/user/westfall/nickel_focus/tools/telescope/_common.py", line 86, in timed
+    return function(*args, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/user/westfall/nickel_focus/nickel_focus/slew.py", line 317, in mark_centered
+    raise ValueError(
+ValueError: The relative offset applied, 325.0″ E, 0.0″ N, is more than 300" (e.g. drift from a spell with tracking off); marking the target centered would add it to the pointing zero point.  Re-acquire the target to clear it.
+
+- Re-acquired the target using the observer GUI
+	- Completed successfully at ~474s
+
+- Found the nearest pointing star (Pointing00) and moved to it
+	- Completed successfully at ~581s
+
+
+

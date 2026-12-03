@@ -237,7 +237,7 @@ End errors range from −0.21 to +0.26 units (GUI and ours alike).
 | `SLEW_TIMEOUT` | 300 s | ≤95 s | 300 s (keep). |
 | `SLEW_ON_TARGET_TIMEOUT` | 10 s | POCOT 0 within ±0.25 s of POCOCMD 0 | 10 s (keep). |
 | `OFFSET_START_TIMEOUT` | 2 s | 0.04–0.37 s | 2 s (keep). |
-| `OFFSET_TIMEOUT` | 30 s | ≤7.7 s | 30 s (keep). |
+| `OFFSET_TIMEOUT` | 30 s | ≤7.7 s for 5–10″; 19.9 s for 320″ (Part 3 dry run) | **60 s.** Raised after the dry run: move time grows with size, and "Offset by…" can send up to 300″ (`MAX_POINTING_OFFSET`). |
 | `MARK_TIMEOUT` | 5 s | ≤0.1 s | 5 s (keep). |
 | `MARK_ON_TARGET_TIMEOUT` | 30 s | 5.0–5.4 s | 30 s (keep). |
 | Focus relock (`Focus.set_to`) | 30 s | 5.5–9.9 s (up to 16 units) | 30 s (keep); about 0.4 s per unit plus 3 s, so 30 s covers about 65 units. |

@@ -43,10 +43,13 @@ Seconds, after a relative move is written, for ``POCOCMD`` to report that
 the move has started.  Moves start within 0.4 s.
 """
 
-OFFSET_TIMEOUT = 30.
+OFFSET_TIMEOUT = 60.
 """
 Seconds for a pointing offset's relative moves to finish (``POCOCMD`` to
-leave ``1``) and reach the requested totals.  A move takes 5.5--7.7 s.
+leave ``1``) and reach the requested totals.  The time grows with the size:
+5--10 arcsec took 5.5--7.7 s, and 320 arcsec took 19.9 s, about what the
+largest offset the GUI measures
+(:data:`~nickel_focus.pointing.MAX_POINTING_OFFSET`) would take.
 """
 
 OFFSET_MATCH = 0.05
