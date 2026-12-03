@@ -1460,10 +1460,10 @@ def test_apply_pointing_offset_runs_against_fake_telescope(qapp, fake_hardware):
     window.control_panel.slew_offset_button.click()
     _wait_for_offset_worker(controller)
 
-    assert sim.guider_offsets == [
-        ('POCGDIX', pytest.approx(Angle(offset.east, unit='arcsec').radian)),
-        ('POCGDIY', pytest.approx(Angle(offset.north, unit='arcsec').radian)),
-    ], 'the pending offset should be written to the guider offsets'
+    assert sim.relative_moves == [
+        ('POCRARC', pytest.approx(Angle(offset.east, unit='arcsec').radian)),
+        ('POCDERE', pytest.approx(Angle(offset.north, unit='arcsec').radian)),
+    ], 'the pending offset should be written as relative moves'
     assert sim.on_target_marks == 1, 'the telescope should be marked on target'
     assert controller.offset_worker is None, 'the worker should be cleared once finished'
     assert controller.pointing_offset is None, 'an applied offset should no longer be pending'
@@ -1477,7 +1477,7 @@ def test_apply_pointing_offset_runs_against_fake_telescope(qapp, fake_hardware):
 
 def test_a_failed_pointing_offset_is_reported_and_cleared(qapp, fake_hardware):
     window, controller = _single_exposure_with_offset(fake_hardware)
-    fake_hardware['sim'].guider_move_succeeds = False
+    fake_hardware['sim'].relative_move_succeeds = False
 
     controller.apply_pointing_offset()
     _wait_for_offset_worker(controller)
@@ -1495,7 +1495,7 @@ def test_pointing_offset_is_a_noop_while_something_is_running(qapp, fake_hardwar
     controller.apply_pointing_offset()
 
     assert controller.offset_worker is None, 'an offset request should be ignored while busy'
-    assert fake_hardware['sim'].guider_offsets == [], 'the telescope should never be offset'
+    assert fake_hardware['sim'].relative_moves == [], 'the telescope should never be offset'
     controller.slew_worker = None
 
 

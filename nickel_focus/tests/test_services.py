@@ -324,7 +324,7 @@ def test_tolerant_recorder_skips_write_only_keywords(fake_telescope):
     spec.loader.exec_module(common)
 
     recorder = common.Recorder(
-        [(NickelPoco(read_only=True), ['POCOT', 'POCRARC', 'POCTOTA', 'POCRARCT'])],
+        [(NickelPoco(read_only=True), ['POCOT', 'POCRARC', 'POCGDOT', 'POCRARCT'])],
         echo=False, tolerant=True
     )
     assert recorder.keywords() == ['nickelpoco.POCOT', 'nickelpoco.POCRARCT'], \

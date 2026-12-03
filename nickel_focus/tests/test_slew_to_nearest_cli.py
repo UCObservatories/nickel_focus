@@ -107,8 +107,7 @@ def test_cli_raises_when_search_string_matches_nothing(fake_telescope, tmp_path)
 @pytest.mark.parametrize('flag,message', [
     ('movement_allowed', 'Telescope movement is disabled!'),
     ('tracking_on', 'Tracking is disabled!'),
-    ('ready', 'Telescope is not ready to move to a new target!'),
-    ('reaches_target', 'Telescope failed to make it to target within 5 min.'),
+    ('reaches_target', 'failed to reach the target'),
 ])
 def test_cli_propagates_telescope_failures(fake_telescope, tmp_path, flag, message):
     path = _write_starlist(tmp_path, ['StarA 01:00:00 +10:00:00 2000.0'])

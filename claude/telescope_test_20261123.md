@@ -1,5 +1,10 @@
 # On-telescope keyword test, 2026-11-23
 
+> **Superseded (2026-12-02):** the pseudo-code and uncertainties below are resolved by
+> `claude/telescope_test_20261202.md`. `slew_to` and `apply_offset` now implement the
+> algorithms chosen there (option (a), POCOCMD completion; relative moves and a mark);
+> `slew_to_refactor_a`/`_b`, `apply_offset_refactor` and the guider-offset path no longer exist.
+
 How the observer GUIs move the telescope, offset it, mark it centered, and
 change focus, worked out from two `watch_keywords` logs and the notes taken
 during the test.

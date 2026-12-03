@@ -47,8 +47,12 @@ SETTINGS = [
 ]
 """How guider corrections are routed, scaled, rotated and flipped; on-target tolerance."""
 
-FREQUENT = ACTUAL
-"""Keywords that broadcast too often to echo each value."""
+FREQUENT = ACTUAL + ['POCORAC', 'POCODECC']
+"""
+Keywords that broadcast too often to echo each value: the actual position
+and its errors, and the apparent commanded position (POCORAC/POCODECC, about
+every 0.12 s, even with tracking on).
+"""
 
 SETS = {
     'motion': STATUS + TARGET + OFFSETS + COMMANDS + ACTUAL,

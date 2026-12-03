@@ -41,9 +41,11 @@ class SlewWorker(QtCore.QThread):
     slewFailed : :class:`PySide6.QtCore.Signal`
         Emitted once, with ``(message, exc)``, if
         :meth:`~nickel_focus.slew.NickelTelescopePointing.slew_to` raises --
-        movement disabled, tracking disabled, not ready to move, a timeout
-        waiting to reach the target, or any unexpected error.  ``message`` is human-readable; ``exc`` is
-        the raised :obj:`Exception`, so its traceback can be logged.
+        movement disabled, tracking disabled, the telescope still moving, a
+        move that doesn't start, fails, times out, or ends at the wrong
+        target, or any unexpected error.  ``message`` is human-readable;
+        ``exc`` is the raised :obj:`Exception`, so its traceback can be
+        logged.
     """
     slewFinished = QtCore.Signal()
     slewFailed = QtCore.Signal(str, object)

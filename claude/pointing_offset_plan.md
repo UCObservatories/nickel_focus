@@ -1,5 +1,10 @@
 # Pointing offset: development plan
 
+> **Superseded (2026-12-02):** the guider-offset sequence planned here (POCGDFIN, POCGDIX/POCGDIY
+> and their constants) was tested at the telescope and dropped. `apply_offset` now uses relative
+> moves (POCRARC/POCDERE) and a mark (POCGDOT); see `claude/telescope_test_20261202.md`. The
+> offset calculation and GUI parts of this plan are unchanged.
+
 ## 1. Goal
 
 Correct the telescope pointing from a Single exposure:

@@ -1,10 +1,8 @@
 """
-Tests for pointing offsets: the offset calculation (:mod:`nickel_focus.pointing`),
-the guider-offset keyword sequence
-(:meth:`~nickel_focus.services.nickelpoco.NickelPoco.apply_guider_offset`), and
-applying an offset (:meth:`~nickel_focus.slew.NickelTelescopePointing.apply_offset`,
-and :meth:`~nickel_focus.slew.NickelTelescopePointing.apply_offset_refactor` with
-relative moves), over the simulated telescope.
+Tests for pointing offsets: the offset calculation (:mod:`nickel_focus.pointing`)
+and applying an offset with relative moves and a mark
+(:meth:`~nickel_focus.slew.NickelTelescopePointing.apply_offset`), over the
+simulated telescope.
 """
 import logging
 
@@ -16,7 +14,6 @@ from nickel_focus import pointing
 from nickel_focus import slew
 from nickel_focus.focus import ARCSEC_PER_UNBINNED_PIXEL
 from nickel_focus.services import KTLReadOnlyError, KTLTimeoutError, NickelPoco
-from nickel_focus.services import nickelpoco
 
 
 def _radians(arcsec):
@@ -95,122 +92,117 @@ def test_no_source_near_enough():
         'without a source list there should be no star'
 
 
-# -- the guider-offset keyword sequence ----------------------------------------
+# -- applying an offset ---------------------------------------------------------
 
 def _poco_writes(sim):
     return [(name, value) for service, name, value in sim.ktl.writes if service == 'nickelpoco']
 
 
-def test_guider_offset_sequence(fake_telescope):
-    NickelPoco().apply_guider_offset(10., -5.)
-
-    writes = _poco_writes(fake_telescope)
-    assert [name for name, _ in writes] == ['POCGDFIN', 'POCGDIX', 'POCGDIY'], \
-        'POCGDFIN should be armed before both offsets are written'
-    assert fake_telescope.guider_offsets == [
-        ('POCGDIX', pytest.approx(_radians(10.))), ('POCGDIY', pytest.approx(_radians(-5.)))
-    ], 'the offsets should be written in radians, East as X and North as Y'
-    assert fake_telescope.keyword('nickelpoco', 'POCGDFIN').value == 0, \
-        'the move should have been waited for until POCGDFIN read 0'
-    assert fake_telescope.on_target_marks == 0, \
-        'applying the offset alone should not mark the telescope on target'
+def _correction(sim):
+    """POCGDX/POCGDY, in arcsec (POCGDX as an angle of RA)."""
+    return tuple(Angle(sim.keyword('nickelpoco', name).value, unit='rad').arcsec
+                 for name in ('POCGDX', 'POCGDY'))
 
 
-def test_guider_offset_in_series(fake_telescope, monkeypatch):
-    monkeypatch.setattr(nickelpoco, 'GUIDER_OFFSET_IN_SERIES', True)
-    NickelPoco().apply_guider_offset(10., -5.)
-
-    assert [name for name, _ in _poco_writes(fake_telescope)] == [
-        'POCGDFIN', 'POCGDIX', 'POCGDFIN', 'POCGDIY'
-    ], 'in series, each axis should be armed and written in turn'
-
-
-def test_an_axis_with_no_offset_is_skipped(fake_telescope):
-    NickelPoco().apply_guider_offset(0., 5.)
-    assert [name for name, _ in _poco_writes(fake_telescope)] == ['POCGDFIN', 'POCGDIY'], \
-        'an axis with no offset should not be written'
-
-    fake_telescope.ktl.writes.clear()
-    NickelPoco().apply_guider_offset(0., 0.)
-    assert _poco_writes(fake_telescope) == [], 'with no offset at all, nothing should be written'
-
-
-def test_guider_offset_sign_and_cos_dec(fake_telescope, monkeypatch):
-    monkeypatch.setattr(nickelpoco, 'GUIDER_OFFSET_SIGN', (-1, -1))
-    monkeypatch.setattr(nickelpoco, 'GUIDER_OFFSET_COS_DEC', True)
+def test_apply_offset_moves_both_axes_then_marks(fake_telescope, caplog):
     fake_telescope.dec = 60.
-    NickelPoco().apply_guider_offset(10., 5.)
-
-    assert fake_telescope.guider_offsets == [
-        ('POCGDIX', pytest.approx(-_radians(10.) / 0.5)), ('POCGDIY', pytest.approx(-_radians(5.)))
-    ], 'the signs should be applied, and X divided by cos(Dec)'
-
-
-def test_a_failed_guider_move_raises(fake_telescope):
-    fake_telescope.guider_move_succeeds = False
-    with pytest.raises(ValueError, match='guider offset failed'):
-        NickelPoco().apply_guider_offset(10., 5.)
-
-
-def test_an_unfinished_guider_move_raises(fake_telescope):
-    fake_telescope.guider_move_finishes = False
-    with pytest.raises(ValueError, match='did not finish'):
-        NickelPoco().apply_guider_offset(10., 5., timeout=0.1)
-
-
-def test_a_guider_move_that_does_not_arm_raises(fake_telescope):
-    fake_telescope.guider_arms = False
-    with pytest.raises(ValueError, match='did not change to 1'):
-        NickelPoco().apply_guider_offset(10., 5., timeout=0.1)
-    assert fake_telescope.guider_offsets == [], 'no offset should be written unless armed'
-
-
-def test_no_reply_from_the_guider_raises(fake_telescope):
-    fake_telescope.keyword('nickelpoco', 'POCGDFIN').responsive = False
-    with pytest.raises(KTLTimeoutError, match='No reply from nickelpoco.POCGDFIN'):
-        NickelPoco().apply_guider_offset(10., 5., timeout=0.1)
-
-
-def test_a_read_only_service_never_offsets(fake_telescope):
-    with pytest.raises(KTLReadOnlyError):
-        NickelPoco(read_only=True).apply_guider_offset(10., 5.)
-    assert fake_telescope.ktl.writes == [], 'a read-only service should never write'
-
-
-def test_mark_guider_on_target(fake_telescope):
-    assert NickelPoco().mark_guider_on_target() is True, \
-        'POCGDOT should bring the telescope on target'
-    assert fake_telescope.on_target_marks == 1, 'POCGDOT should be written once'
-
-    fake_telescope.marks_on_target = False
-    assert NickelPoco().mark_guider_on_target(timeout=0.1) is False, \
-        'a telescope that does not report on target should give False'
-
-
-# -- applying an offset ---------------------------------------------------------
-
-def test_apply_offset_offsets_then_marks_on_target(fake_telescope, caplog):
     telescope = slew.NickelTelescopePointing(NickelPoco())
+    ocmd = []
+    telescope.poco.subscribe(['POCOCMD'], lambda *args: ocmd.append(args[2]))
+    ocmd.clear()
     with caplog.at_level(logging.INFO, logger='nickel_focus'):
         telescope.apply_offset(12.34, -4.5)
 
     assert [name for name, _ in _poco_writes(fake_telescope)] == [
-        'POCGDFIN', 'POCGDIX', 'POCGDIY', 'POCGDOT'
-    ], 'the offset should be applied and then marked on target'
+        'POCRARC', 'POCDERE', 'POCGDOT'
+    ], 'East and North back to back, then the mark, should be written, and nothing else'
+    assert fake_telescope.relative_moves == [
+        ('POCRARC', pytest.approx(_radians(12.34))), ('POCDERE', pytest.approx(_radians(-4.5)))
+    ], 'the on-sky offsets should be written in radians, with no sign or cos(Dec) change'
+    assert ocmd.count('1') == 1 and ocmd[-1] == '0', \
+        'the two moves should merge into one POCOCMD cycle'
+    assert _correction(fake_telescope) == (pytest.approx(12.34 / 0.5), pytest.approx(-4.5)), \
+        'the mark should fold the offset into the zero point (POCGDX in true RA)'
     messages = [r.getMessage() for r in caplog.records]
     assert 'Applying pointing offset: 12.3″ E, 4.5″ S' in messages, 'the offset should be logged'
+    assert ('Pointing zero point (nickelpoco.POCGDX, POCGDY) moved by +12.34" E, -4.50" N on '
+            'the sky.') in messages, 'the zero point change should be logged on the sky'
     assert 'Pointing offset applied; marked on target.' in messages, 'success should be logged'
 
 
-def test_apply_offset_warns_if_not_on_target(fake_telescope, caplog):
-    fake_telescope.marks_on_target = False
+def test_apply_offset_waits_for_a_separate_second_move(fake_telescope):
+    # Poco may run the second axis as its own move, after the first has
+    # finished: POCOCMD 1 -> 0 -> 1 -> 0.
+    fake_telescope.keyword('nickelpoco', 'POCDERE').on_write = None
+    telescope = slew.NickelTelescopePointing(NickelPoco())
+    original_offset_dec = telescope.poco.offset_dec
+
+    def offset_dec_late(north):
+        original_offset_dec(north)
+        ocmd = fake_telescope.keyword('nickelpoco', 'POCOCMD')
+        derete = fake_telescope.keyword('nickelpoco', 'POCDERET')
+        # The first move ends; the North total and second move arrive only later.
+        ocmd.pending = [0, 1, 0]
+        derete.pending = [Angle(north, unit='arcsec').radian]
+
+    telescope.poco.offset_dec = offset_dec_late
+    reads = []
+    original_relative_offset = telescope.poco.relative_offset
+
+    def relative_offset():
+        result = original_relative_offset()
+        reads.append(result)
+        # Let the delayed North total arrive once it has been read short.
+        derete = fake_telescope.keyword('nickelpoco', 'POCDERET')
+        if derete.pending:
+            derete.value = derete.pending.pop(0)
+        return result
+
+    telescope.poco.relative_offset = relative_offset
+    telescope.apply_offset(10., 5.)
+
+    assert any(abs(north) < 0.05 for _, north in reads[1:]), \
+        'the test should have shown apply_offset a short North total first'
+    assert fake_telescope.on_target_marks == 1, \
+        'the offset should be marked once the totals reach the request'
+    assert _correction(fake_telescope)[1] == pytest.approx(5.), \
+        'the mark should fold in the full North offset'
+
+
+def test_apply_offset_skips_an_axis_with_no_offset(fake_telescope):
+    slew.NickelTelescopePointing(NickelPoco()).apply_offset(0., 3.)
+
+    assert [name for name, _ in _poco_writes(fake_telescope)] == ['POCDERE', 'POCGDOT'], \
+        'an axis with no offset should not be written'
+
+
+def test_apply_offset_with_no_offset_only_marks(fake_telescope):
+    slew.NickelTelescopePointing(NickelPoco()).apply_offset(0., 0.)
+
+    assert [name for name, _ in _poco_writes(fake_telescope)] == ['POCGDOT'], \
+        'with no offset, only the mark should be written'
+
+
+def test_apply_offset_includes_a_small_offset_already_applied(fake_telescope, caplog):
+    fake_telescope.add_relative_offset(3., 0.)
     telescope = slew.NickelTelescopePointing(NickelPoco())
     with caplog.at_level(logging.INFO, logger='nickel_focus'):
-        telescope.apply_offset(12., 4.)
+        telescope.apply_offset(10., 0.)
 
-    warnings = [r for r in caplog.records if r.levelno == logging.WARNING]
-    assert len(warnings) == 1 and 'did not report being on target' in warnings[0].getMessage(), \
-        'not reaching on target should be a warning, not a failure'
+    assert any('already applied; it will be included' in r.getMessage()
+               for r in caplog.records), 'an offset already applied should be logged'
+    assert _correction(fake_telescope)[0] == pytest.approx(13.), \
+        'the mark should fold in both the earlier offset and this one'
+
+
+def test_apply_offset_refuses_a_large_offset_already_applied(fake_telescope):
+    fake_telescope.add_relative_offset(pointing.MAX_POINTING_OFFSET, 10.)
+    telescope = slew.NickelTelescopePointing(NickelPoco())
+
+    with pytest.raises(ValueError, match='Re-acquire the target'):
+        telescope.apply_offset(5., 0.)
+    assert _poco_writes(fake_telescope) == [], \
+        'nothing should be written (in particular, no mark) with a large offset applied'
 
 
 @pytest.mark.parametrize('flag,message', [
@@ -225,97 +217,67 @@ def test_apply_offset_checks_the_telescope_first(fake_telescope, flag, message):
     assert _poco_writes(fake_telescope) == [], 'a failed check must not write anything'
 
 
-def test_apply_offset_stops_if_the_move_fails(fake_telescope):
-    fake_telescope.guider_move_succeeds = False
+def test_apply_offset_refuses_while_moving(fake_telescope):
+    fake_telescope.keyword('nickelpoco', 'POCOCMD').value = 1
     telescope = slew.NickelTelescopePointing(NickelPoco())
-    with pytest.raises(ValueError, match='guider offset failed'):
+    with pytest.raises(ValueError, match='still moving'):
+        telescope.apply_offset(12., 4.)
+    assert _poco_writes(fake_telescope) == [], 'nothing should be written while moving'
+
+
+def test_apply_offset_stops_if_the_move_fails(fake_telescope):
+    fake_telescope.relative_move_succeeds = False
+    telescope = slew.NickelTelescopePointing(NickelPoco())
+    with pytest.raises(ValueError, match='offset failed'):
         telescope.apply_offset(12., 4.)
     assert fake_telescope.on_target_marks == 0, 'a failed offset must not be marked on target'
 
 
-# -- applying an offset with relative moves --------------------------------------
-
-def test_apply_offset_refactor_moves_each_axis_then_marks(fake_telescope, caplog):
-    telescope = slew.NickelTelescopePointing(NickelPoco())
-    with caplog.at_level(logging.INFO, logger='nickel_focus'):
-        telescope.apply_offset_refactor(12.34, -4.5)
-
-    assert [name for name, _ in _poco_writes(fake_telescope)] == [
-        'POCRARC', 'POCDERE', 'POCGDOT'
-    ], 'East, then North, then the mark should be written, and nothing else'
-    assert fake_telescope.relative_moves == [
-        ('POCRARC', pytest.approx(_radians(12.34))), ('POCDERE', pytest.approx(_radians(-4.5)))
-    ], 'the on-sky offsets should be written in radians, with no sign or cos(Dec) change'
-    x, y = (Angle(fake_telescope.keyword('nickelpoco', name).value, unit='rad').arcsec
-            for name in ('POCGDX', 'POCGDY'))
-    assert (x, y) == (pytest.approx(12.34), pytest.approx(-4.5)), \
-        'the mark should fold the offset into the guider correction'
-    messages = [r.getMessage() for r in caplog.records]
-    assert 'Applying pointing offset: 12.3″ E, 4.5″ S' in messages, 'the offset should be logged'
-    assert 'Guider correction (POCGDX, POCGDY) changed by +12.34", -4.50".' in messages, \
-        'the change in the guider correction should be logged'
-    assert 'Pointing offset applied; marked on target.' in messages, 'success should be logged'
-
-
-def test_apply_offset_refactor_skips_an_axis_with_no_offset(fake_telescope):
-    slew.NickelTelescopePointing(NickelPoco()).apply_offset_refactor(0., 3.)
-
-    assert [name for name, _ in _poco_writes(fake_telescope)] == ['POCDERE', 'POCGDOT'], \
-        'an axis with no offset should not be written'
-
-
-@pytest.mark.parametrize('flag,message', [
-    ('movement_allowed', 'Telescope movement is disabled!'),
-    ('tracking_on', 'Tracking is disabled!'),
-])
-def test_apply_offset_refactor_checks_the_telescope_first(fake_telescope, flag, message):
-    setattr(fake_telescope, flag, False)
-    telescope = slew.NickelTelescopePointing(NickelPoco())
-    with pytest.raises(ValueError, match=message):
-        telescope.apply_offset_refactor(12., 4.)
-    assert _poco_writes(fake_telescope) == [], 'a failed check must not write anything'
-
-
-def test_apply_offset_refactor_refuses_while_moving(fake_telescope):
-    fake_telescope.keyword('nickelpoco', 'POCOCMD').value = 1
-    telescope = slew.NickelTelescopePointing(NickelPoco())
-    with pytest.raises(ValueError, match='still moving'):
-        telescope.apply_offset_refactor(12., 4.)
-    assert _poco_writes(fake_telescope) == [], 'nothing should be written while moving'
-
-
-def test_apply_offset_refactor_stops_if_a_move_fails(fake_telescope):
-    fake_telescope.relative_move_succeeds = False
-    telescope = slew.NickelTelescopePointing(NickelPoco())
-    with pytest.raises(ValueError, match=r'offset \(nickelpoco.POCRARC\) failed'):
-        telescope.apply_offset_refactor(12., 4.)
-    assert [name for name, _ in _poco_writes(fake_telescope)] == ['POCRARC'], \
-        'after a failed move, neither the other axis nor the mark should be written'
-
-
-def test_apply_offset_refactor_stops_if_a_move_does_not_start(fake_telescope, monkeypatch):
+def test_apply_offset_stops_if_the_move_does_not_start(fake_telescope, monkeypatch):
     monkeypatch.setattr(slew, 'OFFSET_START_TIMEOUT', 0.1)
     fake_telescope.relative_move_starts = False
     telescope = slew.NickelTelescopePointing(NickelPoco())
     with pytest.raises(ValueError, match='did not start moving'):
-        telescope.apply_offset_refactor(12., 4.)
+        telescope.apply_offset(12., 4.)
     assert fake_telescope.on_target_marks == 0, 'an offset that never started must not be marked'
 
 
-def test_apply_offset_refactor_raises_if_the_mark_leaves_the_offsets(fake_telescope, monkeypatch):
+def test_apply_offset_raises_if_an_axis_is_not_applied(fake_telescope, monkeypatch):
+    monkeypatch.setattr(slew, 'OFFSET_TIMEOUT', 0.3)
+    fake_telescope.ignored_relative_moves = {'POCDERE'}
+    telescope = slew.NickelTelescopePointing(NickelPoco())
+    with pytest.raises(ValueError, match='not the expected'):
+        telescope.apply_offset(12., 4.)
+    assert fake_telescope.on_target_marks == 0, 'an incomplete offset must not be marked'
+
+
+def test_apply_offset_raises_if_the_mark_leaves_the_offsets(fake_telescope, monkeypatch):
     monkeypatch.setattr(slew, 'MARK_TIMEOUT', 0.2)
     fake_telescope.mark_folds_offsets = False
     telescope = slew.NickelTelescopePointing(NickelPoco())
     with pytest.raises(ValueError, match='did not clear the relative offsets'):
-        telescope.apply_offset_refactor(12., 4.)
+        telescope.apply_offset(12., 4.)
 
 
-def test_apply_offset_refactor_warns_if_not_on_target(fake_telescope, caplog):
+def test_apply_offset_warns_if_not_on_target(fake_telescope, caplog):
     fake_telescope.marks_on_target = False
     telescope = slew.NickelTelescopePointing(NickelPoco())
     with caplog.at_level(logging.INFO, logger='nickel_focus'):
-        telescope.apply_offset_refactor(12., 4.)
+        telescope.apply_offset(12., 4.)
 
     warnings = [r for r in caplog.records if r.levelno == logging.WARNING]
     assert len(warnings) == 1 and 'did not report being on target' in warnings[0].getMessage(), \
         'not reaching on target should be a warning, not a failure'
+
+
+def test_a_read_only_service_never_offsets(fake_telescope):
+    with pytest.raises(KTLReadOnlyError):
+        slew.NickelTelescopePointing(NickelPoco(read_only=True)).apply_offset(10., 5.)
+    assert fake_telescope.ktl.writes == [], 'a read-only service should never write'
+
+
+def test_no_reply_about_the_relative_offset_raises(fake_telescope):
+    fake_telescope.keyword('nickelpoco', 'POCRARCT').responsive = False
+    with pytest.raises(KTLTimeoutError, match='nickelpoco.POCRARCT did not answer'):
+        slew.NickelTelescopePointing(NickelPoco()).apply_offset(10., 5.)
+    assert _poco_writes(fake_telescope) == [], 'nothing should be written without a reply'
