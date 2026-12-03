@@ -33,6 +33,10 @@ class SlewWorker(QtCore.QThread):
     dec
         Target declination, passed through unchanged to
         :meth:`~nickel_focus.slew.NickelTelescopePointing.slew_to`.
+    name : :obj:`str`, optional
+        Target name, passed through unchanged to
+        :meth:`~nickel_focus.slew.NickelTelescopePointing.slew_to` (which sets
+        poco's object name to it).
 
     Attributes
     ----------
@@ -50,16 +54,17 @@ class SlewWorker(QtCore.QThread):
     slewFinished = QtCore.Signal()
     slewFailed = QtCore.Signal(str, object)
 
-    def __init__(self, telescope, ra, dec, parent=None):
+    def __init__(self, telescope, ra, dec, name=None, parent=None):
         super().__init__(parent)
         self.telescope = telescope
         self.ra = ra
         self.dec = dec
+        self.name = name
 
     def run(self):
         """
         :class:`PySide6.QtCore.QThread`'s entry point: runs
-        ``telescope.slew_to(ra, dec)`` on the background thread started by
+        ``telescope.slew_to(ra, dec, name=name)`` on the background thread started by
         :meth:`PySide6.QtCore.QThread.start`. See
         :meth:`~nickel_focus.gui.model.focus_worker.FocusWorker.run` for why
         emitting signals from here is still safe to connect to GUI-thread slots.
@@ -68,7 +73,7 @@ class SlewWorker(QtCore.QThread):
         # itself (e.g., a ktl read/write failure), so that every failure is
         # reported via `slewFailed` rather than escaping the thread.
         try:
-            self.telescope.slew_to(self.ra, self.dec)
+            self.telescope.slew_to(self.ra, self.dec, name=self.name)
         except Exception as e:
             self.slewFailed.emit(f'Could not move to target: {e}', e)
             return

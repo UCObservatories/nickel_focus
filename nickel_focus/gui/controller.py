@@ -431,6 +431,9 @@ class Controller(QtCore.QObject):
         dec_text : :obj:`str`
             Target declination, entered the same way (e.g.  ``'+20:15:00'``).
 
+        The Slew tab's target name, if any, becomes poco's object name
+        (``POCOBJNA``), as the observer GUI shows it.
+
         Starting a slew clears any marked source (see
         :meth:`~nickel_focus.gui.controller.Controller.set_method`): the new
         field's stars are unrelated to the old pixel position.
@@ -451,7 +454,10 @@ class Controller(QtCore.QObject):
         # A new target clears any relative offset, so there's nothing to mark.
         self._offset_applied = False
         self._update_mark_centered()
-        self.slew_worker = SlewWorker(self.telescope, target.ra, target.dec)
+        self.slew_worker = SlewWorker(
+            self.telescope, target.ra, target.dec,
+            name=self.window.control_panel.get_target_name()
+        )
         self.slew_worker.slewFinished.connect(self._on_slew_finished)
         self.slew_worker.slewFailed.connect(self._fail)
         self.slew_worker.finished.connect(self._on_slew_worker_finished)

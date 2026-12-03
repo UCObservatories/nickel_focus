@@ -44,6 +44,18 @@ def test_slew_finished_is_emitted_on_success(qapp, fake_telescope):
         'the worker should have slewed to the given ra/dec (30 deg = 2 h)'
 
 
+def test_slew_passes_the_name_through(qapp, fake_telescope):
+    telescope = slew.NickelTelescopePointing(NickelPoco())
+    worker = SlewWorker(telescope, Angle(30., unit='deg'), Angle(10., unit='deg'),
+                        name='Focusing 00')
+
+    finished, failed = _run_and_collect(worker)
+
+    assert finished == [True], 'the named slew should succeed'
+    assert fake_telescope.keyword('nickelpoco', 'POCOBJNA').value == 'Focusing 00', \
+        'the worker should pass the target name on to slew_to'
+
+
 def test_slew_failed_is_emitted_when_movement_is_disabled(qapp, fake_telescope):
     fake_telescope.movement_allowed = False
     telescope = slew.NickelTelescopePointing(NickelPoco())
@@ -57,7 +69,7 @@ def test_slew_failed_is_emitted_when_movement_is_disabled(qapp, fake_telescope):
 
 
 def test_slew_failed_is_emitted_for_an_unexpected_error(qapp):
-    def slew_to(ra, dec):
+    def slew_to(ra, dec, name=None):
         raise RuntimeError('keyword write failed')
 
     broken = types.SimpleNamespace(slew_to=slew_to)

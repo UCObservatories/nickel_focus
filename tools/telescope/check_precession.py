@@ -92,7 +92,8 @@ def main():
         'coordinates.',
     ])
     telescope = slew.NickelTelescopePointing(poco)
-    _common.timed('Slew', telescope.slew_to, j2000.ra, j2000.dec)
+    _common.timed('Slew', telescope.slew_to, j2000.ra, j2000.dec,
+                  name=None if args.ra is not None else name)
     position = telescope.current
     show('telescope (POCORAA/DECA)', position)
     log.info(f'  from J2000:    {position.separation(j2000).arcmin:.2f} arcmin')

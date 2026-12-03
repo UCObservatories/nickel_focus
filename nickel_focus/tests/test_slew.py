@@ -142,6 +142,45 @@ class TestNickelTelescopePointing:
             'the target should be logged in sexagesimal, with the sign of a small negative Dec'
         assert fake_telescope.ra == pytest.approx(5.5), 'the simulated telescope should arrive'
 
+    def test_slew_sets_the_object_name_first(self, fake_telescope, caplog):
+        telescope = slew.NickelTelescopePointing(NickelPoco())
+
+        with caplog.at_level(logging.INFO, logger='nickel_focus'):
+            telescope.slew_to(5.5, 20.25, name='Focusing 00')
+
+        poco_writes = [name for service, name, _ in fake_telescope.ktl.writes
+                       if service == 'nickelpoco']
+        assert poco_writes == ['POCOBJNA', 'POCRAD', 'POCDECD'], \
+            'the object name should be written before the target'
+        assert fake_telescope.keyword('nickelpoco', 'POCOBJNA').value == 'Focusing 00', \
+            'the name should be written as given, space included'
+        assert any(r.getMessage().endswith('(Focusing 00)') for r in caplog.records), \
+            'the name should be logged with the target'
+        assert not any(r.levelno == logging.WARNING for r in caplog.records), \
+            'a name poco reports back should not warn'
+
+    @pytest.mark.parametrize('name', [None, ''])
+    def test_slew_without_a_name_leaves_the_object_name(self, fake_telescope, name):
+        fake_telescope.keyword('nickelpoco', 'POCOBJNA').value = 'Earlier'
+
+        slew.NickelTelescopePointing(NickelPoco()).slew_to(5.5, 20.25, name=name)
+
+        assert fake_telescope.keyword('nickelpoco', 'POCOBJNA').writes == [], \
+            'without a name, POCOBJNA should not be written'
+
+    def test_slew_warns_if_poco_reports_another_name(self, fake_telescope, caplog):
+        fake_telescope.keyword('nickelpoco', 'POCOBJNA').on_write = (
+            lambda value: setattr(fake_telescope.keyword('nickelpoco', 'POCOBJNA'), 'value',
+                                  'Truncated')
+        )
+        with caplog.at_level(logging.INFO, logger='nickel_focus'):
+            slew.NickelTelescopePointing(NickelPoco()).slew_to(5.5, 20.25, name='Focusing 00')
+
+        assert any('reports \'Truncated\'' in r.getMessage() for r in caplog.records
+                   if r.levelno == logging.WARNING), \
+            'a name poco does not report back should be warned about'
+        assert len(fake_telescope.slew_calls) == 1, 'the slew should still go ahead'
+
     def test_slew_waits_for_the_move_and_checks_the_target(self, fake_telescope):
         telescope = slew.NickelTelescopePointing(NickelPoco())
 

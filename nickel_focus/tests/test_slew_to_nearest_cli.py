@@ -74,6 +74,8 @@ def test_cli_slews_to_the_nearest_target(fake_telescope, tmp_path):
     assert commanded_dec == pytest.approx(expected_dec.deg, abs=1e-10), (
         'the telescope should be commanded to the Dec that find_nearest_target selected'
     )
+    assert fake_telescope.keyword('nickelpoco', 'POCOBJNA').value == 'StarA', \
+        "the nearest target's name should become poco's object name"
 
 
 def test_cli_search_string_selects_matching_target(fake_telescope, tmp_path, caplog):

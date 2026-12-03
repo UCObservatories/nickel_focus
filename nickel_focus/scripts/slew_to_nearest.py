@@ -84,4 +84,4 @@ class NickelSlewToNearest(scriptbase.ScriptBase):
         log.info(f'Nearest object is: {target_name} at RA={target_ra}, Dec={target_dec}')
 
         if not args.dry_run:
-            telescope.slew_to(target_ra, target_dec)
+            telescope.slew_to(target_ra, target_dec, name=str(target_name))

@@ -490,6 +490,29 @@ def test_unparseable_position_is_logged_once(qapp, caplog, fake_telescope):
         'an unparseable position should show the placeholder'
 
 
+def test_move_to_target_sets_the_object_name(qapp, fake_telescope):
+    window = MainWindow()
+    controller = Controller(window)
+    window.control_panel.slew_target_name_edit.setText('Focusing 00')
+
+    controller.move_to_target('05:30:00', '+20:15:00')
+    _wait_for_slew_worker(controller)
+
+    assert fake_telescope.keyword('nickelpoco', 'POCOBJNA').writes == ['Focusing 00'], \
+        "the Slew tab's target name, space included, should become poco's object name"
+
+
+def test_move_to_target_without_a_name_leaves_the_object_name(qapp, fake_telescope):
+    window = MainWindow()
+    controller = Controller(window)
+
+    controller.move_to_target('05:30:00', '+20:15:00')
+    _wait_for_slew_worker(controller)
+
+    assert fake_telescope.keyword('nickelpoco', 'POCOBJNA').writes == [], \
+        'with no target name, the object name should not be written'
+
+
 def test_move_to_target_runs_against_fake_telescope(qapp, fake_telescope):
     window = MainWindow()
     controller = Controller(window)

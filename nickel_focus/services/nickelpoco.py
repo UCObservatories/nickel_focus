@@ -32,6 +32,9 @@ class NickelPoco(KTLService):
       starts one move.
     - ``POCRAT``/``POCDECT``: the target RA (hours) and Dec (degrees),
       sexagesimal in ascii.
+    - ``POCOBJNA``: the name of the object poco is pointing at, as other
+      programs (e.g. the observer GUI) show it.  Any string, spaces
+      included; writing it changes nothing else.
     - ``POCOCMD``: at the commanded position and stable (``0``), not there
       yet (``1``), or failed to get there (``-1``).  Unlike ``POCOT``, it is
       ``0`` with a relative offset applied, once the telescope has settled.
@@ -132,6 +135,10 @@ class NickelPoco(KTLService):
             ra=self.read('POCRAT'), dec=self.read('POCDECT'), unit=('hourangle', 'deg')
         )
 
+    def object_name(self):
+        """The name of the object poco is pointing at, ``POCOBJNA``."""
+        return self.read('POCOBJNA').strip()
+
     def move_state(self):
         """``POCOCMD`` as an :obj:`int`: ``0`` settled, ``1`` moving, ``-1`` failed."""
         return int(float(self.read('POCOCMD')))
@@ -153,6 +160,18 @@ class NickelPoco(KTLService):
     def set_secondary_demand(self, position):
         """Set the desired secondary-mirror (focus) position, ``POCSECPD``."""
         self.write('POCSECPD', position)
+
+    def set_object_name(self, name):
+        """
+        Set the name of the object poco is pointing at, ``POCOBJNA``, waiting
+        for poco to accept it.
+
+        Parameters
+        ----------
+        name : :obj:`str`
+            The object's name; it may contain spaces.
+        """
+        self.write('POCOBJNA', name)
 
     def set_pointing_demand(self, ra, dec):
         """

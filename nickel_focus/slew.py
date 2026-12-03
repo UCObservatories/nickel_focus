@@ -106,7 +106,7 @@ class NickelTelescopePointing:
         """
         return self.poco.pointing()
 
-    def slew_to(self, ra, dec):
+    def slew_to(self, ra, dec, name=None):
         """
         Slew the telescope to a new target, and wait for it to arrive.
 
@@ -116,6 +116,9 @@ class NickelTelescopePointing:
           isn't moving (``POCOCMD != 1``); warn if its last move failed
           (``-1``).  ``POCOT`` isn't checked: it reads ``1`` whenever a
           relative offset is applied, which doesn't prevent a new target.
+        - If ``name`` is given, set it as poco's object name (``POCOBJNA``,
+          which the observer GUI shows), and warn if poco doesn't then report
+          it.
         - Start watching ``POCOCMD`` broadcasts, write the target to
           ``POCRAD`` and then ``POCDECD`` (binary radians; see
           :meth:`~nickel_focus.services.nickelpoco.NickelPoco.set_pointing_demand`),
@@ -147,6 +150,9 @@ class NickelTelescopePointing:
         dec
             Declination of the target, J2000, interpreted the same way as
             ``ra`` except a bare number is assumed to be degrees.
+        name : :obj:`str`, optional
+            The target's name, for ``POCOBJNA``; it may contain spaces.  If
+            None or empty, the object name isn't changed.
 
         Raises
         ------
@@ -165,7 +171,13 @@ class NickelTelescopePointing:
         # TODO: Need to add checks that the request is within the pointing
         # limits.
         target_coo = SkyCoord(ra=ra, dec=dec, unit=('hourangle', 'deg'))
-        log.info(f'Moving to RA={_ra_text(target_coo)}, Dec={_dec_text(target_coo)}')
+        named = f' ({name})' if name else ''
+        log.info(f'Moving to RA={_ra_text(target_coo)}, Dec={_dec_text(target_coo)}{named}')
+        if name:
+            self.poco.set_object_name(name)
+            if self.poco.object_name() != name.strip():
+                log.warning(f'Set the object name (nickelpoco.POCOBJNA) to {name!r}, but poco '
+                            f'reports {self.poco.object_name()!r}.')
         started = self.poco.watch_move_start()
         self.poco.set_pointing_demand(target_coo.ra, target_coo.dec)
         if not started.wait(SLEW_START_TIMEOUT):

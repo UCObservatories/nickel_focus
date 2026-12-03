@@ -402,6 +402,7 @@ class Simulator:
         define(poco, 'POCDECD', '+00:00:00.0', on_write=self._on_slew)
         define(poco, 'POCRAT', '00:00:00.00')
         define(poco, 'POCDECT', '+00:00:00.0')
+        define(poco, 'POCOBJNA', '')
         define(poco, 'POCOCMD', 0)
         define(poco, 'POCSECPA', focus)
         define(poco, 'POCSECPD', focus, on_write=self._on_focus)
