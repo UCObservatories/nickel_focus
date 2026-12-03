@@ -231,6 +231,8 @@ Claude reads the logs and the notes, and writes
 `claude/telescope_test_20261202.md`: what happened, which uncertainties
 are resolved, and a decision for each item below.
 
+**Done.** See that report's "Decisions" section. Part 3 below follows it.
+
 | Decision | From | Rule |
 |---|---|---|
 | **D1. Slew command:** (a) POCRAD/POCDECD, or (b) POCNX* + POCTOTA. | B1–B4, 1A step 2. | Use (a) if B2 succeeds with a single POCOCMD cycle and a matching target. Use (b) if (a) fails or moves twice and B4 succeeds. If both fail, slewing stays out of the release (see below). |
@@ -244,26 +246,110 @@ are resolved, and a decision for each item below.
 
 ## Part 3: Implementation (about 60–90 min)
 
-**Claude (on a new branch, e.g. `final_algorithms`, from `testing`):**
-- **Slews:** `NickelTelescopePointing.slew_to` becomes the chosen refactor
-  (D1–D4). Its name stays, so the GUI (`SlewWorker`) and
-  `slew_to_nearest` keep working unchanged. Remove the losing variant and
-  the methods only it used.
-- **Offsets:** `apply_offset` becomes the relative-move version (D5, D6).
-  Remove the guider-offset path and constants if D5 rules them out.
-- **Focus and timeouts:** change `Focus.set_to` if D7 says so. Set the
-  timeouts from D8.
-- **Tests and tools:**
-  - Update the fake telescope and the tests.
-  - In `check_precession.py` and `check_guider_offset.py`, retire the
-    `--refactor` options so they test the final methods.
-  - Remove `check_secondary.py` (redundant; see above).
-- **Docs:** update `KTL_REFERENCE.md`, the 11-23 report's pseudo-code and
-  `tools/telescope/README.md`. If anything the GUI shows changes,
-  `GUI_REFERENCE.md` too.
-- **Check:** the full test suite passes.
+The decisions are in `claude/telescope_test_20261202.md`: D1 (a), D2
+POCOCMD, D3 J2000, D4 keep the target check, D5 relative moves, D6 both
+axes then one wait, D7 unlock-first, and D8 (only `SLEW_START_TIMEOUT`
+changes). Work on a new branch, `final_algorithms`, from `testing`.
+
+**Claude:**
+
+1. **Slews (`slew.py`, `services/nickelpoco.py`):**
+   - `slew_to(ra, dec)` becomes `slew_to_refactor_a`'s algorithm, with
+     `_slew` folded in. That means:
+     - gates `movement_allowed`, `tracking` and `not_moving`;
+     - `watch_move_start`, then the POCRAD/POCDECD writes;
+     - a start wait, with "already on target" if no move starts;
+     - `not_moving`, failing on −1;
+     - the POCRAT/POCDECT check (1″), and a warning if not `on_target`.
+
+     The name stays, so `SlewWorker`, `Controller.move_to_target` and
+     `slew_to_nearest` don't change.
+   - Remove `slew_to_refactor_a`, `slew_to_refactor_b`,
+     `NickelPoco.set_next_target` and `NickelPoco.move_to_target`, the
+     POCOT gate and POCOT completion wait, and `_slew`'s `move` argument.
+   - `SLEW_START_TIMEOUT`: 5 s → 2 s. Update the constants' comment: the
+     values are now measured, not unverified.
+2. **Offsets (`slew.py`):** `apply_offset(east, north)` becomes
+   `apply_offset_refactor`, with these changes:
+   - **Check for stray offsets:** before anything moves, read
+     `relative_offset()`. If its size (√(E² + N²)) is more than
+     `pointing.MAX_POINTING_OFFSET` (300″, the GUI's limit on a measured
+     pointing offset), refuse with a message to re-acquire the target
+     first, because the mark would fold the offset into the pointing zero
+     point. A smaller total is logged and then folded in by the mark.
+     Today's B1 incident (about 196″) would *not* have been refused; the
+     log line is what would show it.
+   - **Both axes, then one wait (D6):**
+     1. `watch_move_start()`.
+     2. Write POCRARC and POCDERE back to back, skipping a zero axis.
+     3. Wait `OFFSET_START_TIMEOUT` for the start, then `not_moving`
+        (`OFFSET_TIMEOUT`), failing on −1.
+     4. Then check that `relative_offset()` matches the starting totals
+        plus the request (±0.05″). If it doesn't, the second axis started
+        a second move after the first ended, so wait `not_moving` once
+        more and check again. Raise if it still doesn't match.
+   - **Mark:** as now. `mark_on_target`; wait for the totals to clear
+     (`MARK_TIMEOUT`); log the guider-correction change; warn if not
+     `on_target(MARK_ON_TARGET_TIMEOUT)`.
+   - **Log on sky:** report the POCGDX change × cos δ as East arcsec, and
+     the POCGDY change as North arcsec. POCGDX is in true-RA units.
+   - Remove `apply_offset_refactor` and `_offset_axis` (now inside
+     `apply_offset`).
+   - From `NickelPoco`, remove `apply_guider_offset`, `_arm_guider_move`,
+     `guider_offset_radians` and `mark_guider_on_target`, plus the
+     `GUIDER_OFFSET_*`, `GUIDER_MOVE_TIMEOUT` and `ON_TARGET_TIMEOUT`
+     constants if nothing else uses them.
+3. **Focus:** no change (D7). `Focus.set_to` already unlocks first and
+   allows 30 s for the relock.
+4. **Fake telescope and tests:**
+   - **The fake (`fake_ktl.py`) should act like today's poco:**
+     - A POCRARC/POCDERE write arriving during a move merges into it: one
+       POCOCMD cycle.
+     - Tracking off accumulates drift in POCRARCT/POCRARET.
+     - Writing POCTOTA doesn't load POCNX*.
+     - Remove the POCGDFIN/POCGDIX simulation if nothing uses it.
+   - **Tests:**
+     - `test_slew.py`: the refactor-a tests become `slew_to` tests; drop
+       the B tests and the POCOT-based tests.
+     - `test_pointing.py`: the refactor tests become `apply_offset` tests,
+       adding the stray-offset refusal, both axes in one cycle, both axes
+       in two cycles, and the totals mismatch.
+     - The GUI tests that mock the removed methods.
+5. **Tools:**
+   - `check_precession.py`: remove `--refactor`; it uses `slew_to`.
+   - `check_guider_offset.py`: rename it `check_offset.py`. It keeps
+     `--east`, `--north` and `--undo` and calls `apply_offset`; remove the
+     guider options (`--series`, `--together`, `--sign`, `--cos-dec`,
+     `--timeout`, `--mark`, `--refactor`).
+   - Remove `check_secondary.py`.
+   - Add POCORAC/POCODECC to `_keywords.FREQUENT`.
+   - Update `tools/telescope/README.md` to match.
+6. **Docs:**
+   - `KTL_REFERENCE.md`:
+     - §4's method rows; the removed keywords (POCNX*, POCTOTA, POCGDIX,
+       POCGDFIN);
+     - the meaning of POCGDX (true-RA units), POCMVFIN (a re-acquire
+       command), and POCGDFIN's 1.5 s reset;
+     - POCORAC/POCODECC streaming;
+     - the tracking-off drift into POCRARCT;
+     - a version-history row.
+   - `GUI_REFERENCE.md`: the "Offset by…" refusal message is new
+     behavior, so it gets a version-history line.
+   - The 11-23 report: a note that its pseudo-code is superseded by the
+     12-02 report.
+   - Docstrings: describe the final algorithms only, with no references to
+     the `claude/` documents.
+7. **Check:** the full test suite passes. Then a smoke run of
+   `check_precession --go` and `check_offset --go --undo` against the
+   fake.
 
 **You:**
+0. **Restore the pointing zero point**, if it hasn't been done yet. Do it
+   on the `testing` checkout, before switching branches. See "The pointing
+   zero point" in `claude/telescope_test_20261202.md`:
+   - first try `modify -s nickelpoco POCGDX=0.00137160 POCGDY=0.00136401`;
+   - otherwise use the offset-and-mark command given there;
+   - then check with `show_state`.
 1. Review the diff. Commit and push the branch.
 2. On the telescope machine: `git fetch`, check out the branch, and
    `kpython3 -m pip install ".[gui]"`.
@@ -271,8 +357,14 @@ are resolved, and a decision for each item below.
    second terminal:
    - **Move to a target:** "Find nearest" with a Focusing star, then Move.
      It should finish, with no error and no early "done".
-   - **Offset:** "Offset by…" a small manual offset (5″ E). Check the
-     offset and mark sequence in the watch log.
+   - **Offset:** "Offset by…" a small manual offset (5″ E and 5″ N). In
+     the watch log, check for one POCOCMD cycle (or two, if the axes
+     didn't merge), then the mark, with POCRARCT/POCDERET back to 0 and
+     POCGDX/POCGDY changed by about 6.1″/5.0″. Then offset back by 5″ W
+     and 5″ S.
+   - **Stray-offset refusal:** in the observer GUI, offset 320″ E. Then
+     "Offset by…" should refuse with the re-acquire message. Re-acquire
+     the target in the observer GUI to clear it.
    - **Focus:** one single focus move.
 
    If something fails here, fix it before dark, or fall back (see below).
