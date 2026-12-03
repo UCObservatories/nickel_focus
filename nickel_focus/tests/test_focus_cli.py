@@ -10,6 +10,7 @@ from astropy.table import Table
 
 from nickel_focus import log
 from nickel_focus.scripts.focus import NickelFocus
+from nickel_focus.services import KTLUnavailableError
 
 
 def test_cli_archive_mode_runs_end_to_end(focus_sweep, caplog):
@@ -96,6 +97,5 @@ def test_cli_live_grid_runs_on_its_own_services(fake_hardware, caplog):
 
 
 def test_cli_live_mode_without_ktl_fails_clearly():
-    from nickel_focus.services import KTLUnavailableError
     with pytest.raises(KTLUnavailableError, match='ktl package is not available'):
         NickelFocus.main(NickelFocus.parse_args(['340', '5', '-n', '5', '--no-plot']))

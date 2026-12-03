@@ -4,7 +4,6 @@ from pathlib import Path
 
 from astropy.io import fits
 from astropy.visualization import ImageNormalize, ZScaleInterval, LinearStretch
-from IPython import embed
 from matplotlib import pyplot, patches
 import numpy as np
 

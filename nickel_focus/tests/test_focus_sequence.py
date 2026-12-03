@@ -8,6 +8,7 @@ ever constructed.
 import logging
 from pathlib import Path
 
+from astropy.io import fits
 import numpy as np
 import pytest
 
@@ -165,8 +166,6 @@ def test_reanalyze_with_coordinate_method(focus_sweep):
 
 
 def test_exposure_object_name_reads_the_header(tmp_path):
-    from astropy.io import fits
-    import numpy as np
     named = tmp_path / 'named.fits'
     header = fits.Header()
     header['OBJECT'] = 'Pointing12: focus=345.0'
@@ -182,8 +181,6 @@ def test_exposure_object_name_reads_the_header(tmp_path):
 
 
 def _fits_with(tmp_path, name, **cards):
-    from astropy.io import fits
-    import numpy as np
     header = fits.Header()
     for key, value in cards.items():
         header[key] = value
@@ -246,7 +243,6 @@ def test_common_binning(binnings, expected):
 
 def _write_blank(path):
     """A frame with noise but no star, which can't be measured."""
-    from astropy.io import fits
     data = np.random.default_rng(1).normal(1000., 10., (101, 101)).astype(np.uint16)
     fits.writeto(path, data, overwrite=True)
     return data

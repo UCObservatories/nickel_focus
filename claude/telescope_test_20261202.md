@@ -242,6 +242,23 @@ End errors range from −0.21 to +0.26 units (GUI and ours alike).
 | `MARK_ON_TARGET_TIMEOUT` | 30 s | 5.0–5.4 s | 30 s (keep). |
 | Focus relock (`Focus.set_to`) | 30 s | 5.5–9.9 s (up to 16 units) | 30 s (keep); about 0.4 s per unit plus 3 s, so 30 s covers about 65 units. |
 
+**Slew times and `SLEW_TIMEOUT`.** Each duration runs from POCOCMD 1 to 0. Each distance runs from the actual position to the new target's POCORAD/POCODECD.
+
+| Move | Distance | Time |
+|---|---|---|
+| Relative offsets (C1–C3); re-acquire after 20″ (1A step 8) | ~0° | 5.5–7.7 s |
+| B2, B5 (refactor a, GUI); B8 (RA only) | 5.1–5.9° | 34.2–39.4 s |
+| B1 | 12.1° | 41.6 s |
+| B6, to Dec −0:30 and back | 35.7° | 42.0, 45.3 s |
+| 1A step 2, from Dec +38:20 | 11.7° | 94.9 s |
+
+- **Overhead:** any real slew costs about 30–35 s, however short.
+- **Extra time per degree:** small. B2 against B6 gives roughly 3°/s at full speed, from only two points.
+- **The 95 s slew:** it started about 1° from the zenith (latitude +37.3°). There a small move on the sky can mean a large change in azimuth. If the dome follows the telescope, it may have needed a long rotation. This is a guess.
+- **A 180° slew:** at the slowest long-slew average seen (0.79°/s, overhead included) it would take about 230 s. At the overhead plus 3°/s, about 95 s.
+- **Decision:** `SLEW_TIMEOUT` stays at 300 s. No long slew, such as several hours of RA, has been timed.
+- **Follow-up:** the support astronomers will watch for the timeout error in observer use. The error is "The telescope did not finish its move within 300 s." A timeout stops only the wait, not the telescope.
+
 ## Also for Part 3
 
 1. **Guard the mark against stray offsets.** `apply_offset` marks

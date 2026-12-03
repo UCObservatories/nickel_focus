@@ -12,6 +12,7 @@ import numpy as np
 
 from nickel_focus import log
 from nickel_focus import starlist
+from nickel_focus.pointing import MAX_POINTING_OFFSET, offset_text
 from nickel_focus.services.base import require
 
 # Timing for NickelTelescopePointing.slew_to and apply_offset.  Each is a few
@@ -271,10 +272,6 @@ class NickelTelescopePointing:
         ~nickel_focus.services.base.KTLTimeoutError
             Raised if the telescope service doesn't reply.
         """
-        # Imported here, not at the top, so that pointing (and the plotting
-        # it imports through focus) isn't loaded just to slew.
-        from nickel_focus.pointing import MAX_POINTING_OFFSET, offset_text
-
         self._require_free_to_move()
         applied = self.poco.relative_offset()
         size = np.hypot(*applied)

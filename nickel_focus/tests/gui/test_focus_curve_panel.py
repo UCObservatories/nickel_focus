@@ -1,5 +1,6 @@
 """Tests for :mod:`gui.views.focus_curve_panel`."""
 import dataclasses
+import types
 
 from matplotlib.colors import to_rgba
 from matplotlib.markers import MarkerStyle
@@ -199,7 +200,6 @@ def test_unmeasured_results_are_not_plotted(qapp, focus_sweep):
 
 
 def test_set_points_plots_and_fits_the_pooled_points(qapp):
-    import types
     panel = FocusCurvePanel()
     focus_values = [340., 345., 350., 355., 360.]
     points = [

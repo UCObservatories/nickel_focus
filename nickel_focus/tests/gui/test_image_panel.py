@@ -1,13 +1,18 @@
 """Tests for :mod:`gui.views.image_panel`."""
 import dataclasses
+import types
 
 import pytest
+from astropy.io import fits
 from matplotlib.backend_bases import KeyEvent, MouseEvent
 from matplotlib.colors import to_rgba
+import numpy as np
 
 from nickel_focus import focus
+from nickel_focus import pointing
 from nickel_focus.gui.qt import QtCore, QtGui, QtWidgets
 from nickel_focus.gui.views.image_panel import ElidingComboBox, ImagePanel
+from nickel_focus.tests.conftest import gaussian_frame
 
 
 def _step_results(focus_sweep):
@@ -417,7 +422,6 @@ def test_image_is_shown_north_up(qapp, focus_sweep):
 
 
 def test_results_keep_the_raw_frame(qapp, focus_sweep):
-    from astropy.io import fits
     result = _step_results(focus_sweep)[0]
     with fits.open(result.exposure) as hdu:
         expected = hdu[0].data.astype(float)
@@ -517,9 +521,6 @@ def test_readout_without_raw_data_shows_only_the_pixel(qapp, focus_sweep):
 
 def test_raw_frame_keeps_the_files_16_bit_type(qapp, tmp_path):
     # Like the camera's files: 16-bit unsigned integers (stored with BZERO).
-    import numpy as np
-    from astropy.io import fits
-    from nickel_focus.tests.conftest import gaussian_frame
     data = np.round(gaussian_frame(3.0)).astype(np.uint16)
     path = tmp_path / 'n1000.fits'
     fits.writeto(path, data)
@@ -537,7 +538,6 @@ def test_raw_frame_keeps_the_files_16_bit_type(qapp, tmp_path):
 # -- Pointing offset ------------------------------------------------------------
 
 def _pointing_offset_for(result, star=(10., 12.)):
-    from nickel_focus import pointing
     return pointing.pointing_offset(star, result.frame.shape, 1, exposure=result.exposure)
 
 
@@ -678,7 +678,6 @@ def test_a_and_d_keys_emit_only_when_selection_enabled(qapp, focus_sweep, key, s
 
 
 def _box(centroid, fwhm=3., is_outlier=False):
-    import types
     return types.SimpleNamespace(centroid=centroid, fwhm=fwhm, is_outlier=is_outlier)
 
 

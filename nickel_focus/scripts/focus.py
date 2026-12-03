@@ -103,7 +103,6 @@ class NickelFocus(scriptbase.ScriptBase):
         from pathlib import Path
 
         from astropy.table import Table
-        from IPython import embed
         from matplotlib import pyplot
         import numpy as np
 

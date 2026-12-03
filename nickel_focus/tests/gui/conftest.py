@@ -20,6 +20,7 @@ os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 from PySide6 import QtCore, QtWidgets
 
 from nickel_focus import log
+from nickel_focus.gui import launcher
 from nickel_focus.gui.log_handler import QtLogHandler
 
 
@@ -29,7 +30,6 @@ def qapp():
     The (session-wide, singleton) QApplication needed to create any Qt widget,
     built the same way the GUI builds it (including its widget style).
     """
-    from nickel_focus.gui import launcher
     return launcher.build_app()
 
 

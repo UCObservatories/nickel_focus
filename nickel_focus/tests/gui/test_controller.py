@@ -9,10 +9,13 @@ import pytest
 
 from nickel_focus import focus
 from nickel_focus import log
+from nickel_focus import pointing
 from nickel_focus.gui.log_handler import QtLogHandler
 from nickel_focus.gui.qt import QtCore
 from nickel_focus.gui.views.main_window import MainWindow
+from nickel_focus.gui import controller as controller_module
 from nickel_focus.gui.controller import Controller
+from nickel_focus.tests.conftest import three_star_frame
 from nickel_focus.tests.gui.keyboard import type_and_enter, type_text
 
 
@@ -867,7 +870,6 @@ def test_status_indicators_are_red_without_ktl(qapp):
     ('_expstate_state', 'Start', 'warn'),
 ])
 def test_status_state_mappings(function, value, expected):
-    from nickel_focus.gui import controller as controller_module
     assert getattr(controller_module, function)(value) == expected, \
         f'{function}({value!r}) should map to {expected!r}'
 
@@ -1523,7 +1525,6 @@ def test_a_new_sequence_clears_the_pending_offset(qapp, fake_hardware, focus_swe
 
 
 def test_pointing_offset_without_ktl_reports_clear_failure(qapp):
-    from nickel_focus import pointing
     window = MainWindow()
     controller = Controller(window)
     controller.pointing_offset = pointing.PointingOffset((1., 2.), (3., 4.), 1., 2.)
@@ -1733,7 +1734,6 @@ def test_a_and_d_are_ignored_while_something_runs(qapp, three_star_sweep):
 
 
 def test_a_and_d_on_a_single_exposure_update_its_mean_fwhm(qapp, fake_hardware):
-    from nickel_focus.tests.conftest import three_star_frame
     fake_hardware['sim'].make_frame = three_star_frame
     window = MainWindow()
     controller = Controller(window)
