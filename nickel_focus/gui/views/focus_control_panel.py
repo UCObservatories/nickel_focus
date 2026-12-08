@@ -730,7 +730,7 @@ class FocusControlPanel(QtWidgets.QWidget):
     or data directory that doesn't exist).  Enter never clicks a button.
 
     The Single tab doubles as "move to best focus": its focus field defaults to
-    the most recent sequence's fitted best focus (via
+    the most recent live (Grid or Auto) sequence's fitted best focus (via
     :meth:`~nickel_focus.gui.views.focus_control_panel.FocusControlPanel.show_best_focus`),
     so acquiring a single exposure there with the default value *is* moving to
     best focus; changing the value first tests any other focus instead.  There
@@ -1413,8 +1413,9 @@ class FocusControlPanel(QtWidgets.QWidget):
             'offset part of the pointing for later targets; a new target '
             'without the mark discards it.<br><br>'
             '<b>Single</b> — take one exposure at the given focus. '
-            'Defaults to the best focus of the most recent Grid, Auto, or '
-            'Replay sequence, so acquiring it as-is moves to best focus; '
+            'Defaults to the best focus of the most recent Grid or Auto '
+            'sequence (not a Replay, whose exposures may be from another '
+            'night), so acquiring it as-is moves to best focus; '
             'change the value first to test any other focus, or press "Use '
             'current focus" to expose at the focus the telescope is at now. '
             'Each exposure is added to the images already loaded, plotted on '
@@ -1455,7 +1456,11 @@ class FocusControlPanel(QtWidgets.QWidget):
             'the curve is refit to every selected star. Pressing \'a\' and '
             '\'d\' in turn on a star shows which points are its. Press '
             '\'r\' over the image to fit the whole frame in view '
-            'again.<br><br>'
+            'again. The keys work while the image has a light-blue frame '
+            '(and the pointer over it is a red crosshair); moving the pointer '
+            'onto the image gives it the keys, unless a light-red box is '
+            'waiting for Enter. A gray frame means something is running, '
+            'and only \'r\' works.<br><br>'
             '<b>Acquire / Load</b> — run the action configured in that '
             'tab. While a Grid, Auto, or Replay sequence runs, the button '
             'shows the step under way (e.g. "Acquiring step 2/5 ...").<br>'
@@ -1897,11 +1902,12 @@ class FocusControlPanel(QtWidgets.QWidget):
 
     def show_best_focus(self, best_focus):
         """
-        Set a completed sequence's fitted best focus as the Single tab's
-        default focus value -- rounded, since a focus value is a whole-unit
-        telescope position even though the fit itself can land on a fractional
-        one.  Refits after a single exposure, or after adding or removing a
-        star, don't call this, so a value typed for the next exposure is kept.
+        Set a completed live (Grid or Auto) sequence's fitted best focus as
+        the Single tab's default focus value -- rounded, since a focus value
+        is a whole-unit telescope position even though the fit itself can
+        land on a fractional one.  A Replay's best focus, and refits after a
+        single exposure or after adding or removing a star, don't call this,
+        so a value typed for the next exposure is kept.
 
         Parameters
         ----------

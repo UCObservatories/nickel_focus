@@ -891,15 +891,21 @@ class Controller(QtCore.QObject):
         """
         Handle
         :attr:`~nickel_focus.gui.model.focus_worker.FocusWorker.focusSequenceFinished`:
-        report the fitted result, and make the best focus the Single tab's
-        focus value.  This is the only fit that sets it (see
-        :meth:`~nickel_focus.gui.controller.Controller._refit`).
+        report the fitted result, and, for a live (Grid or Auto) sequence,
+        make the best focus the Single tab's focus value.  This is the only
+        fit that sets it (see
+        :meth:`~nickel_focus.gui.controller.Controller._refit`).  A Replay's
+        exposures may be from another night or target, whose best focus may
+        not suit the telescope now, so it leaves the value alone.
         """
         binning = None if self.focus_sequence is None else self.focus_sequence.binning
         text = (
             f'Sequence finished: best focus {best_focus:.1f}, expected FWHM '
             f'{focus.fwhm_text(best_fwhm, binning)}'
         )
+        if self._sequence_type == 'archive':
+            log.info(f"{text}.  (A replay doesn't change the Single tab's focus value.)")
+            return
         log.info(text)
         self.window.control_panel.show_best_focus(best_focus)
 

@@ -11,7 +11,9 @@ import numpy as np
 from nickel_focus import focus
 from nickel_focus import pointing
 from nickel_focus.gui.qt import QtCore, QtGui, QtWidgets
-from nickel_focus.gui.views.image_panel import ElidingComboBox, ImagePanel
+from nickel_focus.gui.views.image_panel import (
+    CROSSHAIR_SIZE, ElidingComboBox, ImagePanel, crosshair_cursor
+)
 from nickel_focus.tests.conftest import gaussian_frame
 
 
@@ -748,3 +750,117 @@ def test_an_exposure_without_selected_stars_boxes_its_own_source(qapp, focus_swe
     width = panel.ax.patches[0].get_width()
     assert (x + width / 2, y + width / 2) == pytest.approx(results[0].centroid), \
         'the box should be on its own measured source'
+
+
+# -- whether the keys work: frame, pointer, and focus on hover --------------------------
+
+class _PendingBox(QtWidgets.QLineEdit):
+    """An entry box with an edit that hasn't been accepted (see FocusControlPanel)."""
+
+    def is_pending(self):
+        return True
+
+
+def _shown_panel(qapp, other=None):
+    """An ImagePanel in a shown, active window, with ``other`` beside it."""
+    window = QtWidgets.QWidget()
+    layout = QtWidgets.QHBoxLayout(window)
+    panel = ImagePanel()
+    layout.addWidget(panel)
+    if other is not None:
+        layout.addWidget(other)
+    window.show()
+    window.activateWindow()
+    qapp.processEvents()
+    return window, panel
+
+
+def _hover(qapp, panel):
+    """Send the canvas the event the pointer entering it would."""
+    inside = QtCore.QPointF(10., 10.)
+    event = QtGui.QEnterEvent(inside, inside, panel.canvas.mapToGlobal(inside))
+    QtWidgets.QApplication.sendEvent(panel.canvas, event)
+    qapp.processEvents()
+
+
+def _shows(panel, state):
+    color = ImagePanel.KEY_BORDER_COLORS[state]
+    return panel.key_state() == state and color in panel.canvas_frame.styleSheet()
+
+
+def test_keys_start_inactive(qapp):
+    panel = ImagePanel()
+
+    assert _shows(panel, 'inactive'), 'without the keyboard, the image should have no frame'
+    assert panel.canvas.cursor().shape() == QtCore.Qt.CursorShape.ArrowCursor, \
+        'without the keyboard, the pointer should be an arrow'
+
+
+def test_hovering_gives_the_image_the_keyboard(qapp):
+    other = QtWidgets.QLineEdit()
+    window, panel = _shown_panel(qapp, other)
+    panel.set_selection_enabled(True)
+    other.setFocus()
+    qapp.processEvents()
+    assert _shows(panel, 'inactive'), 'setup: the keys should go to the other box'
+
+    _hover(qapp, panel)
+
+    assert panel.canvas.hasFocus(), 'entering the image should give it the keyboard'
+    assert _shows(panel, 'active'), 'with every key working, the frame should be light blue'
+    cursor = panel.canvas.cursor()
+    assert cursor.shape() == QtCore.Qt.CursorShape.BitmapCursor \
+        and cursor.hotSpot() == QtCore.QPoint(CROSSHAIR_SIZE // 2, CROSSHAIR_SIZE // 2), \
+        'with every key working, the pointer should be the red crosshair, pointing at its center'
+
+    other.setFocus()
+    qapp.processEvents()
+    assert _shows(panel, 'inactive'), 'losing the keyboard should remove the frame'
+    assert panel.canvas.cursor().shape() == QtCore.Qt.CursorShape.ArrowCursor, \
+        'losing the keyboard should restore the arrow'
+    window.close()
+
+
+def test_hovering_does_not_take_the_keyboard_from_a_pending_edit(qapp):
+    box = _PendingBox()
+    window, panel = _shown_panel(qapp, box)
+    box.setFocus()
+    qapp.processEvents()
+
+    _hover(qapp, panel)
+
+    assert box.hasFocus(), 'a box with an edit not yet accepted should keep the keyboard'
+    assert _shows(panel, 'inactive'), 'the frame should show the keys go elsewhere'
+    window.close()
+
+
+def test_the_frame_is_gray_while_something_runs(qapp):
+    window, panel = _shown_panel(qapp)
+    panel.set_selection_enabled(True)
+    _hover(qapp, panel)
+
+    panel.set_selection_enabled(False)
+
+    assert _shows(panel, 'busy'), "while only 'r' works, the frame should be gray"
+    assert panel.canvas.cursor().shape() == QtCore.Qt.CursorShape.ArrowCursor, \
+        'while the star keys are ignored, the pointer should be an arrow'
+    panel.set_selection_enabled(True)
+    assert _shows(panel, 'active'), 'once nothing runs, the frame should be light blue again'
+    window.close()
+
+
+def test_the_crosshair_is_red_and_larger_than_the_system_one(qapp):
+    cursor = crosshair_cursor()
+    image = cursor.pixmap().toImage()
+    scale = cursor.pixmap().devicePixelRatio()
+    middle = image.width() // 2
+
+    assert cursor.pixmap().width() / scale == CROSSHAIR_SIZE, \
+        'the crosshair should be CROSSHAIR_SIZE pixels across'
+    arm = image.pixelColor(2, middle)
+    assert (arm.red(), arm.green(), arm.blue()) == (255, 32, 32) and arm.alpha() == 255, \
+        'the crosshair should be drawn in red'
+    assert image.pixelColor(middle, middle).alpha() == 0, \
+        'the pixel pointed at should not be hidden'
+    assert image.pixelColor(2, 2).alpha() == 0, \
+        'only the crosshair should be drawn'

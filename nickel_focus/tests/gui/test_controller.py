@@ -1,5 +1,6 @@
 """Tests for :mod:`gui.controller`."""
 import logging
+import re
 from pathlib import Path
 import types
 
@@ -78,6 +79,12 @@ def _make_step_result(index=0, focus_value=350., fwhm=3.2, centroid=(12.3, 45.6)
         is_outlier=is_outlier)
 
 
+def _logged_best_focus(window):
+    """The best focus in the Log's 'Sequence finished' message, or None."""
+    match = re.search(r'Sequence finished: best focus ([-\d.]+)', _log_text(window))
+    return None if match is None else float(match.group(1))
+
+
 def _write_starlist(tmp_path, lines):
     """Write a small starlist file for a test to point the Slew tab's file field at."""
     path = tmp_path / 'stars.txt'
@@ -94,6 +101,7 @@ def _make_controller(focus_sweep):
 
 def test_start_focus_sequence_runs_to_completion_for_archive(qapp, focus_sweep):
     window, controller = _make_controller(focus_sweep)
+    before = window.control_panel.single_focus_spin.value()
 
     controller.start_focus_sequence()
     _wait_for_focus_worker(controller)
@@ -103,9 +111,13 @@ def test_start_focus_sequence_runs_to_completion_for_archive(qapp, focus_sweep):
         'image panel should have one entry per exposure'
     assert len(window.curve_panel._results) == len(focus_sweep['files']), \
         'curve panel should have one entry per exposure'
-    best_focus = round(focus_sweep['best_focus'])
-    assert window.control_panel.single_focus_spin.value() == pytest.approx(best_focus, abs=5), \
-        'the Single tab should default to the fitted best focus'
+    assert _logged_best_focus(window) == pytest.approx(focus_sweep['best_focus'], abs=5), \
+        'the fitted best focus should be logged'
+    assert window.control_panel.single_focus_spin.value() == before, \
+        "a replay's best focus may not suit the telescope now: it should not become the " \
+        "Single tab's focus value"
+    assert "A replay doesn't change the Single tab's focus value." in _log_text(window), \
+        'the Log should say the focus value was left alone'
 
 
 def _record_focus_in_object(focus_sweep, order=None):
@@ -147,8 +159,8 @@ def test_replay_reads_the_focus_from_object(qapp, focus_sweep):
         "each exposure's focus should come from its OBJECT, in the order taken"
     assert len(window.curve_panel._results) == len(focus_sweep['files']), \
         'every exposure from Obsnum Start to End should be replayed'
-    assert window.control_panel.single_focus_spin.value() == pytest.approx(
-        focus_sweep['best_focus'], abs=5), 'the fit should recover the best focus'
+    assert _logged_best_focus(window) == pytest.approx(focus_sweep['best_focus'], abs=5), \
+        'the fit should recover the best focus'
 
 
 def test_replay_refuses_exposures_without_a_focus_in_object(qapp, focus_sweep):
@@ -2036,6 +2048,7 @@ def test_replay_starts_with_the_first_star(qapp, three_star_sweep):
 
 def test_a_adds_a_star_and_refits(qapp, three_star_sweep):
     window, controller = _three_star_replay(three_star_sweep)
+    before = window.control_panel.single_focus_spin.value()
 
     window.image_panel.starAdded.emit(70., 40.)
 
@@ -2045,8 +2058,8 @@ def test_a_adds_a_star_and_refits(qapp, three_star_sweep):
     assert 'Added the star at' in text and 'matched in 5 of 5 exposures' in text, \
         'the added star should be logged'
     assert 'Refit 10 points from 2 star(s): best focus' in text, 'the refit should be logged'
-    assert window.control_panel.single_focus_spin.value() == pytest.approx(350, abs=2), \
-        "the refit's best focus should become the Single tab's default"
+    assert window.control_panel.single_focus_spin.value() == before, \
+        "a refit should not change the Single tab's focus value"
 
 
 def test_a_on_a_selected_star_matches_it_again(qapp, three_star_sweep):

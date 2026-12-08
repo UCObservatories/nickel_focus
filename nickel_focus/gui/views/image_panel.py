@@ -58,6 +58,52 @@ class ElidingComboBox(QtWidgets.QComboBox):
         return super().event(event)
 
 
+CROSSHAIR_SIZE = 31
+"""The red crosshair pointer's size, in (logical) pixels; odd, so it has a center pixel."""
+
+CROSSHAIR_COLOR = '#ff2020'
+"""The red crosshair pointer's color."""
+
+CROSSHAIR_GAP = 3
+"""
+The radius, in pixels, of the gap at the red crosshair's center, so the
+pixel it points at isn't hidden.
+"""
+
+
+def crosshair_cursor():
+    """
+    The image's pointer while every key works: a red crosshair,
+    :data:`CROSSHAIR_SIZE` pixels across (larger than the system's), with a
+    small gap at its center (:data:`CROSSHAIR_GAP`), which is the pointer's
+    hot spot.  It's drawn at twice the resolution, so it stays sharp on a
+    high-resolution display.  Needs a running
+    :class:`PySide6.QtWidgets.QApplication`.
+
+    Returns
+    -------
+    :class:`PySide6.QtGui.QCursor`
+    """
+    scale = 2
+    size = CROSSHAIR_SIZE * scale
+    pixmap = QtGui.QPixmap(size, size)
+    pixmap.fill(QtCore.Qt.GlobalColor.transparent)
+    painter = QtGui.QPainter(pixmap)
+    pen = QtGui.QPen(QtGui.QColor(CROSSHAIR_COLOR))
+    pen.setWidth(2 * scale // 2 + 1)  # about 1.5 logical pixels
+    pen.setCapStyle(QtCore.Qt.PenCapStyle.FlatCap)
+    painter.setPen(pen)
+    middle = size / 2
+    gap = CROSSHAIR_GAP * scale
+    for start, end in ((0, middle - gap), (middle + gap, size)):
+        painter.drawLine(QtCore.QPointF(start, middle), QtCore.QPointF(end, middle))
+        painter.drawLine(QtCore.QPointF(middle, start), QtCore.QPointF(middle, end))
+    painter.end()
+    pixmap.setDevicePixelRatio(scale)
+    hot = CROSSHAIR_SIZE // 2
+    return QtGui.QCursor(pixmap, hot, hot)
+
+
 class ImagePanel(QtWidgets.QWidget):
     """
     Shows the exposures collected by a focus sequence, one at a time.
@@ -116,6 +162,14 @@ class ImagePanel(QtWidgets.QWidget):
     measured source.  Unlike 'm' and 'p', it works whether or not a sequence
     is running.
 
+    The keys reach the image only while it has the keyboard.  It takes the
+    keyboard when the pointer enters it (or it's clicked), unless an entry
+    box with an edit that hasn't been accepted has it.  A thin frame around
+    the image shows the state (see :meth:`key_state`): light blue while
+    every key works, gray while only 'r' does (something is running), and
+    none while the keys go elsewhere.  While every key works, the pointer
+    over the image is a red crosshair (see :func:`crosshair_cursor`).
+
     While the mouse is over the image, a small readout just below and to the
     right of the pointer shows the pixel under it and that pixel's *raw* value
     (:attr:`~nickel_focus.focus.StepResult.raw`, before background
@@ -151,6 +205,16 @@ class ImagePanel(QtWidgets.QWidget):
     displayedResultChanged = QtCore.Signal(object)
 
     POINTING_COLOR = 'cyan'
+
+    KEY_BORDER_WIDTH = 2
+    """The width, in pixels, of the frame around the image (see :meth:`key_state`)."""
+
+    KEY_BORDER_COLORS = {
+        'active': '#8ab6e8',      # light blue: every key works
+        'busy': '#b0b0b0',        # gray: only 'r' works while something runs
+        'inactive': 'transparent',
+    }
+    """The frame's color for each :meth:`key_state`."""
     """The color of a pending pointing offset's line, markers, and label."""
 
     #: Available stretch options, by name, as callables returning an
@@ -208,6 +272,7 @@ class ImagePanel(QtWidgets.QWidget):
         # The selected stars to box, by exposure path (see set_star_boxes);
         # an exposure not in it has its own measured source boxed.
         self._star_boxes = None
+        self._crosshair = None  # the crosshair pointer, made when first needed
 
         self.figure = Figure(figsize=(5, 5))
         # No ticks/labels/title are ever drawn (the exposure/focus value
@@ -270,8 +335,18 @@ class ImagePanel(QtWidgets.QWidget):
         top.addWidget(self.exposure_combo, 1)
         top.addWidget(self.stretch_combo)
 
+        # A thin frame around the image shows whether the keys work (see
+        # key_state); the frame's own margin is the border's width.
+        self.canvas_frame = QtWidgets.QFrame()
+        self.canvas_frame.setObjectName('imageFrame')
+        frame_layout = QtWidgets.QVBoxLayout(self.canvas_frame)
+        frame_layout.setContentsMargins(*[self.KEY_BORDER_WIDTH] * 4)
+        frame_layout.addWidget(self.canvas)
+        self.canvas.installEventFilter(self)
+        self._update_key_indicator()
+
         grid = QtWidgets.QGridLayout()
-        grid.addWidget(self.canvas, 0, 0)
+        grid.addWidget(self.canvas_frame, 0, 0)
         grid.addWidget(self.v_scroll, 0, 1)
         grid.addWidget(self.h_scroll, 1, 0)
 
@@ -357,6 +432,68 @@ class ImagePanel(QtWidgets.QWidget):
         one is running).
         """
         self._selection_enabled = bool(enabled)
+        self._update_key_indicator()
+
+    def key_state(self):
+        """
+        Whether the image's keys work: ``'active'`` -- the image has the
+        keyboard and every key works; ``'busy'`` -- it has the keyboard, but
+        only 'r' works, since selection is disabled (something is running);
+        or ``'inactive'`` -- the keys go elsewhere.
+        """
+        if not self.canvas.hasFocus():
+            return 'inactive'
+        return 'active' if self._selection_enabled else 'busy'
+
+    def eventFilter(self, watched, event):
+        """
+        Watch the canvas: update the key indicator when it gains or loses the
+        keyboard, and give it the keyboard when the pointer enters it (see
+        :meth:`_take_focus_on_hover`).
+        """
+        # While the panel is being destroyed, Qt may still deliver events
+        # (e.g. losing focus) after its Python attributes are gone.
+        canvas = getattr(self, 'canvas', None)
+        if canvas is not None and watched is canvas and hasattr(self, 'canvas_frame'):
+            kind = event.type()
+            if kind in (QtCore.QEvent.Type.FocusIn, QtCore.QEvent.Type.FocusOut):
+                self._update_key_indicator()
+            elif kind == QtCore.QEvent.Type.Enter:
+                self._take_focus_on_hover()
+        return super().eventFilter(watched, event)
+
+    def _take_focus_on_hover(self):
+        """
+        Give the canvas the keyboard, so the keys work without a click --
+        unless the widget that has it holds an edit that hasn't been
+        accepted (an entry box shown light red, which has an ``is_pending``
+        method), whose next keystrokes are surely meant for it.
+        """
+        widget = QtWidgets.QApplication.focusWidget()
+        for candidate in (widget, None if widget is None else widget.parentWidget()):
+            is_pending = getattr(candidate, 'is_pending', None)
+            if callable(is_pending) and is_pending():
+                return
+        self.canvas.setFocus(QtCore.Qt.FocusReason.MouseFocusReason)
+
+    def _update_key_indicator(self):
+        """
+        Show :meth:`key_state`: the frame around the image in
+        :attr:`KEY_BORDER_COLORS`, and a red crosshair pointer over the image
+        (see :func:`crosshair_cursor`) while every key works (an arrow
+        otherwise).
+        """
+        state = self.key_state()
+        self.canvas_frame.setStyleSheet(
+            f'QFrame#imageFrame {{ border: {self.KEY_BORDER_WIDTH}px solid '
+            f'{self.KEY_BORDER_COLORS[state]}; }}'
+        )
+        if state == 'active':
+            if self._crosshair is None:
+                self._crosshair = crosshair_cursor()
+            self.canvas.setCursor(self._crosshair)
+        else:
+            self.canvas.setCursor(QtCore.Qt.CursorShape.ArrowCursor)
 
     @staticmethod
     def exposure_label(result):
