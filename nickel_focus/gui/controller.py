@@ -185,6 +185,10 @@ class Controller(QtCore.QObject):
         # _update_mark_centered).
         self._offset_applied = False
         self.pointing_offset = None  # the pending pointing.PointingOffset, or None
+        # The pointing offset being applied, and the last one applied since
+        # the last slew (for the residual logged by the next 'p'), or None.
+        self._offset_in_progress = None
+        self._last_applied_offset = None
 
         # The throwaway `focus.FocusSequence` that takes a Single-tab
         # exposure: only its hardware handles matter (see
@@ -565,6 +569,8 @@ class Controller(QtCore.QObject):
         self._clear_marked_source()
         self._clear_pointing_offset()
         self._queue_clear('Move to Target')
+        # Offsets applied to the last target say nothing about the next one.
+        self._last_applied_offset = None
         # A new target clears any relative offset, so there's nothing to mark.
         self._offset_applied = False
         self._update_mark_centered()
@@ -596,6 +602,7 @@ class Controller(QtCore.QObject):
             self._fail('Could not apply the pointing offset: no ktl connection is available.')
             return
         offset = self.pointing_offset
+        self._offset_in_progress = offset
         self._queue_clear('pointing offset')
         self.offset_worker = PointingOffsetWorker(self.telescope, offset.east, offset.north)
         self.offset_worker.offsetFinished.connect(self._on_offset_finished)
@@ -1128,6 +1135,11 @@ class Controller(QtCore.QObject):
         pending one.  If there's no star close enough, or the offset can't be
         determined or is too large, a warning is logged and any earlier
         pending offset is kept.
+
+        The calculation is logged in full (see ``_pointing_offset_details``),
+        so it can be checked by hand.  After an offset has been applied (and
+        until the next slew), an offset measured on a later exposure is also
+        logged as a fraction of the one applied: what remains of it.
         """
         result = self.window.image_panel.current_result
         if result is None:
@@ -1149,6 +1161,15 @@ class Controller(QtCore.QObject):
         self.pointing_offset = offset
         self.window.image_panel.show_pointing_offset(offset)
         self.window.control_panel.show_pointing_offset(offset.text())
+        log.info(_pointing_offset_details(offset, result.binning))
+        last = self._last_applied_offset
+        if last is not None and last.exposure != offset.exposure and last.size > 0:
+            log.info(
+                f'Since the last offset applied ({last.text()}, measured on '
+                f'{_exposure_name(last.exposure)}), the star is {offset.text()} from the '
+                f'center: {100 * offset.size / last.size:.0f}% of that offset, if this is the '
+                'same star.'
+            )
         log.info(
             f'Pointing offset to center the star at ({star[0]:.1f}, {star[1]:.1f}): '
             f'{offset.text()}.  Press "Offset by ..." on the Slew tab to apply it.'
@@ -1168,6 +1189,7 @@ class Controller(QtCore.QObject):
         available.
         """
         self._offset_applied = True
+        self._last_applied_offset = self._offset_in_progress
         self._update_mark_centered()
         log.info('Take a Single exposure to check the pointing.  Once the star is centered, '
                  'press "Mark centered" on the Single tab to keep the offset for later targets.')
@@ -1536,6 +1558,31 @@ def _seclk_state(value):
 def _expstate_state(value):
     """``EXPSTATE``: green if the camera is ``Ready``, yellow otherwise."""
     return 'ok' if _normalize(value) == 'ready' else 'warn'
+
+
+def _exposure_name(path):
+    """An exposure's file name for the Log, or ``'an unknown exposure'``."""
+    return 'an unknown exposure' if path is None else path.name
+
+
+def _pointing_offset_details(offset, binning):
+    """
+    The calculation behind a pointing offset, for the Log, so it can be
+    checked by hand (e.g. against DS9, whose pixel coordinates are 1-based):
+    the exposure, its binning and pixel scale, the star and image center
+    (0-based, as everywhere in this program), the star's displacement from
+    the center in pixels, and the offset in arcseconds.
+    """
+    scale = focus.ARCSEC_PER_UNBINNED_PIXEL * binning
+    (sx, sy), (cx, cy) = offset.star, offset.center
+    dx, dy = sx - cx, sy - cy
+    return (
+        f'Pointing offset measured on {_exposure_name(offset.exposure)} '
+        f'({_binning_text(binning)} binning, {scale:.4f}″/pixel): star at ({sx:.2f}, {sy:.2f}), '
+        f'image center ({cx:.2f}, {cy:.2f}) (0-based pixels; DS9 shows each 1 more); the star is '
+        f'{dx:+.2f}, {dy:+.2f} pixels from the center in x, y (East is -x, North is -y), so the '
+        f'telescope moves {-dx * scale:+.2f}″ E, {-dy * scale:+.2f}″ N.'
+    )
 
 
 def _binning_text(binning):

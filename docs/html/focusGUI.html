@@ -167,9 +167,16 @@ below <b>Move to Target</b> on the <b>Slew Tab</b> changes from <b>Offset by
 the image).  If no star is close enough or the offset would be more than 5
 arcminutes, this is reported in the <b>Log Tab</b> and nothing changes.</li>
 <li>Click <b>Offset by …</b> to offset the telescope, which should center the
-marked source in the image.  </li>
+marked source in the image.  The <b>Log Tab</b> shows how the offset was
+calculated: the exposure, its binning and pixel scale, the star's and the image
+center's pixel positions (counted from 0; DS9 shows each one larger), and how
+many pixels the star is from the center.</li>
 <li>Take another exposure using the <b>Single Tab</b> to check.  If the star
-still isn't centered, repeat this procedure starting with step 2.</li>
+still isn't centered, repeat this procedure starting with step 2.  When you
+mark the star again, the <b>Log Tab</b> also says how much of the offset you
+applied remains (e.g., <b>4%</b>).  A pointing star well out of focus is hard to
+locate precisely, so the offset measured from it can be off by a few
+arcseconds.</li>
 </ol>
 </p>
 

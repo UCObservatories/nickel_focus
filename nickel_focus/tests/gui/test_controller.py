@@ -1674,6 +1674,53 @@ def test_p_key_sets_a_pending_offset(qapp, fake_hardware):
     assert f'{offset.text()}.' in _log_text(window), 'the offset should be logged'
 
 
+def test_p_key_logs_the_calculation(qapp, fake_hardware):
+    window, controller = _single_exposure_with_offset(fake_hardware)
+    result = window.image_panel.current_result
+    offset = controller.pointing_offset
+    (sx, sy), (cx, cy) = offset.star, offset.center
+    scale = focus.ARCSEC_PER_UNBINNED_PIXEL * result.binning
+
+    text = _log_text(window)
+
+    assert f'Pointing offset measured on {result.exposure.name} ' in text, \
+        'the exposure should be named'
+    assert f'({result.binning}x{result.binning} binning, {scale:.4f}″/pixel)' in text, \
+        'the binning and pixel scale should be given'
+    assert f'star at ({sx:.2f}, {sy:.2f}), image center ({cx:.2f}, {cy:.2f})' in text, \
+        'the star and image center should be given'
+    assert f'the star is {sx - cx:+.2f}, {sy - cy:+.2f} pixels from the center' in text, \
+        "the star's displacement in pixels should be given"
+    assert f'telescope moves {offset.east:+.2f}″ E, {offset.north:+.2f}″ N.' in text, \
+        'the offset should be given, signed, to the hundredth of an arcsecond'
+
+
+def test_p_key_after_an_offset_logs_what_remains(qapp, fake_hardware):
+    window, controller = _applied_offset(fake_hardware)
+    applied = controller._last_applied_offset
+    assert applied is not None, 'setup: the applied offset should be remembered'
+    _single(controller, 345.)
+    x, y = window.image_panel.current_result.centroid
+
+    window.image_panel.pointingStarSelected.emit(x, y)
+
+    new = controller.pointing_offset
+    assert (f'Since the last offset applied ({applied.text()}, measured on '
+            f'{applied.exposure.name}), the star is {new.text()} from the center: '
+            f'{100 * new.size / applied.size:.0f}% of that offset') in _log_text(window), \
+        'what remains of the applied offset should be logged'
+
+
+def test_a_slew_forgets_the_applied_offset(qapp, fake_hardware):
+    window, controller = _applied_offset(fake_hardware)
+
+    controller.move_to_target('05:30:00', '+20:15:00')
+    _wait_for_slew_worker(controller)
+
+    assert controller._last_applied_offset is None, \
+        'an offset applied to the last target says nothing about the next one'
+
+
 def test_p_key_away_from_any_star_keeps_the_offset(qapp, fake_hardware):
     window, controller = _single_exposure_with_offset(fake_hardware)
     offset = controller.pointing_offset
