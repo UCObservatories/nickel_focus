@@ -596,6 +596,15 @@ class FocusControlPanel(QtWidgets.QWidget):
     NO_POINTING_OFFSET = 'Offset by —'
     """The pointing-offset button's label while no offset is pending."""
 
+    NO_CURRENT_FOCUS = 'Focus —'
+    """The Single tab's current-focus label while there is no focus value."""
+
+    CURRENT_FOCUS_RESERVE = 'Focus 999.9'
+    """
+    Text whose width the Single tab's current-focus label always keeps, so the
+    focus field and "Use current focus" don't shift when a value appears.
+    """
+
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -870,8 +879,12 @@ class FocusControlPanel(QtWidgets.QWidget):
     def _build_single_tab(self):
         """
         Build the Single tab as two side-by-side sub-panels -- exposure
-        settings, focus value (with a "Use current focus" button below it, and
-        the displayed exposure's FWHM below that) --
+        settings, and the focus: the focus value ("Set focus to:"), with a
+        "Use current focus" button below it labeled with the current focus
+        (see
+        :meth:`~nickel_focus.gui.views.focus_control_panel.FocusControlPanel.set_current_focus`;
+        both labels right-justified against the field and button, which stay
+        aligned), and the displayed exposure's FWHM below that --
         with "Acquire" and "Clear" below both, and "Mark centered" below
         those, each row spanning the full tab width rather than belonging to
         either one.
@@ -883,13 +896,23 @@ class FocusControlPanel(QtWidgets.QWidget):
         ) = _exposure_field_rows()
         self.single_current_focus_button = QtWidgets.QPushButton('Use current focus')
         self.single_current_focus_button.clicked.connect(self.useCurrentFocusRequested.emit)
+        # The current focus (see set_current_focus), as the button's label.
+        self.single_current_focus_label = QtWidgets.QLabel(self.NO_CURRENT_FOCUS)
+        self.single_current_focus_label.setAlignment(
+            QtCore.Qt.AlignmentFlag.AlignRight | QtCore.Qt.AlignmentFlag.AlignVCenter
+        )
+        self.single_current_focus_label.setMinimumWidth(
+            self.single_current_focus_label.fontMetrics().horizontalAdvance(
+                self.CURRENT_FOCUS_RESERVE
+            )
+        )
         # The displayed exposure's FWHM (see set_single_fwhm).
         self.single_fwhm_label = QtWidgets.QLabel()
         self.set_single_fwhm(None, None)
         focus_rows = [
-            ('Focus value:', self.single_focus_spin),
-            ('', self.single_current_focus_button),
-            # The whole row, so it starts under "Focus value:".
+            ('Set focus to:', self.single_focus_spin),
+            (self.single_current_focus_label, self.single_current_focus_button),
+            # The whole row, so it starts under the labels.
             (None, self.single_fwhm_label),
         ]
 
@@ -904,9 +927,14 @@ class FocusControlPanel(QtWidgets.QWidget):
         self.single_mark_button.setEnabled(False)
         self.single_mark_button.clicked.connect(self.markCenteredRequested.emit)
 
+        focus_group = _group_box(focus_rows)
+        focus_group.layout().setLabelAlignment(
+            QtCore.Qt.AlignmentFlag.AlignRight | QtCore.Qt.AlignmentFlag.AlignVCenter
+        )
+
         columns = QtWidgets.QHBoxLayout()
         columns.addWidget(_group_box(exposure_rows), 1)
-        columns.addWidget(_group_box(focus_rows), 1)
+        columns.addWidget(focus_group, 1)
 
         layout = QtWidgets.QVBoxLayout()
         layout.addLayout(columns)
@@ -1450,6 +1478,19 @@ class FocusControlPanel(QtWidgets.QWidget):
         telescope position (and clamped to the field's range).
         """
         self.single_focus_spin.setValue(round(focus_value))
+
+    def set_current_focus(self, text):
+        """
+        Show the telescope's current focus beside the Single tab's "Use
+        current focus" button, e.g. ``'Focus 345.2'``, or with ``text`` None,
+        :attr:`~nickel_focus.gui.views.focus_control_panel.FocusControlPanel.NO_CURRENT_FOCUS`.
+
+        Parameters
+        ----------
+        text : :obj:`str` or None
+            The current focus, already formatted, or None if there is none.
+        """
+        self.single_current_focus_label.setText(self.NO_CURRENT_FOCUS if text is None else text)
 
     def set_single_fwhm(self, pixels, arcsec):
         """

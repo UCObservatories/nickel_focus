@@ -535,4 +535,4 @@ use it.
 | `3f6d008` | 2026-12-02 | §4: `OFFSET_TIMEOUT` 30 → 60 s (a 320″ relative move took 19.9 s in the Part 3 dry run). |
 | `85e5ea2` | 2026-12-02 | §4, §4.1: `slew_to(ra, dec, name)` writes the name to `POCOBJNA`; `NickelPoco.set_object_name`/`object_name`. |
 | `9cb2ed3` | 2026-12-02 | §4, §4.1: `NickelPoco.pointing()` reads `POCRAA`/`POCDECA` (actual, catalog frame) instead of `POCORAA`/`POCODECA`, now `observed_pointing()`; the GUI's position display, object-name check and "Find nearest" use it. |
-| (uncommitted) | 2026-12-07 | §4: `apply_offset`'s totals check allows 1% of the move or expected total (at least 0.05″), after a −246.67″ offset read back −246.73″; once the move has stopped short, it waits only 3 s (`OFFSET_SETTLE`) for a separate second move, not the rest of `OFFSET_TIMEOUT`. |
+| `f649f8e` | 2026-12-07 | §4: `apply_offset`'s totals check allows 1% of the move or expected total (at least 0.05″), after a −246.67″ offset read back −246.73″; once the move has stopped short, it waits only 3 s (`OFFSET_SETTLE`) for a separate second move, not the rest of `OFFSET_TIMEOUT`. |

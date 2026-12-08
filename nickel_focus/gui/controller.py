@@ -256,6 +256,9 @@ class Controller(QtCore.QObject):
         # The exposure settings as the camera last reported them, and as the
         # exposure fields show them (key -> value, in ExposureConfig's form).
         self._camera_exposure = {}
+        # Whether the Single tab's focus value has been set from the first
+        # current focus received (see _initialize_single_focus).
+        self._single_focus_initialized = False
         self._shown_exposure = {}
         self._bad_position_logged = False
         # Position broadcasts may be frequent: redraw at most once per
@@ -1322,6 +1325,8 @@ class Controller(QtCore.QObject):
         the exposure fields.
         """
         self._latest[service, keyword] = value
+        if (service, keyword) == ('nickelpoco', 'POCSECPA'):
+            self._initialize_single_focus(value)
         if (service, keyword) in _EXPOSURE_KEYWORDS:
             self._on_exposure_keyword(_EXPOSURE_KEYWORDS[service, keyword], value)
             return
@@ -1335,6 +1340,21 @@ class Controller(QtCore.QObject):
         for key in _INDICATOR_KEYWORDS.get((service, keyword), ()):
             self._show_indicator(key)
 
+    def _initialize_single_focus(self, value):
+        """
+        Set the Single tab's focus value to the first current focus
+        (``POCSECPA``) received, rounded; later values leave it alone, so a
+        value the user enters, or a sequence's best focus, is kept.
+        """
+        if self._single_focus_initialized:
+            return
+        try:
+            focus_value = float(value)
+        except (TypeError, ValueError):
+            return
+        self._single_focus_initialized = True
+        self.window.control_panel.set_single_focus(focus_value)
+
     def _show_indicator(self, key):
         """
         Set one :class:`~nickel_focus.gui.views.status_bar.StatusBar` indicator
@@ -1347,7 +1367,8 @@ class Controller(QtCore.QObject):
         - **Focus** -- ``nickelpoco.POCSECLK`` (the secondary's lock) sets the
           color; the text gives the current focus value,
           ``nickelpoco.POCSECPA``, e.g. ``Focus 345.2`` (``Focus —`` until there is
-          a value, as without a connection).
+          a value, as without a connection).  The same text labels the Single
+          tab's "Use current focus" button.
         - **Exp** -- ``nscicam.EXPSTATE``.
 
         An indicator with no value yet (including when its service isn't
@@ -1359,6 +1380,7 @@ class Controller(QtCore.QObject):
         text = None
         if key == 'focus':
             text = _focus_text(self._latest.get(('nickelpoco', 'POCSECPA')))
+            self.window.control_panel.set_current_focus(text)
         self.window.status_bar.set_indicator(key, state, text)
 
     def _show_current_position(self):

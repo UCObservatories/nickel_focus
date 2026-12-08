@@ -767,6 +767,61 @@ def test_use_current_focus_button_is_below_the_focus_value(qapp):
     assert button_row == spin_row + 1, 'the button should be directly below the focus value'
 
 
+def _focus_form_shown(qapp):
+    panel = FocusControlPanel()
+    panel.resize(800, 300)
+    panel.show()
+    panel.tabs.setCurrentWidget(panel.single_tab)
+    qapp.processEvents()
+    return panel, panel.single_focus_spin.parentWidget().layout()
+
+
+def test_focus_field_and_current_focus_are_labeled(qapp):
+    panel, form = _focus_form_shown(qapp)
+
+    assert form.labelForField(panel.single_focus_spin).text() == 'Set focus to:', \
+        'the focus field should be labeled "Set focus to:"'
+    assert form.labelForField(panel.single_current_focus_button) \
+        is panel.single_current_focus_label, 'the current focus should label the button'
+    assert panel.single_current_focus_label.text() == 'Focus —', \
+        'with no focus value, the label should read "Focus —"'
+    panel.close()
+
+
+def test_focus_labels_are_right_justified_and_the_fields_aligned(qapp):
+    panel, form = _focus_form_shown(qapp)
+    spin, button = panel.single_focus_spin, panel.single_current_focus_button
+    set_label = form.labelForField(spin)
+    focus_label = panel.single_current_focus_label
+
+    assert form.labelAlignment() & QtCore.Qt.AlignmentFlag.AlignRight, \
+        'the labels should be right-justified against the field and button'
+    assert focus_label.alignment() & QtCore.Qt.AlignmentFlag.AlignRight, \
+        'the current focus text should be right-justified in its label'
+    assert set_label.geometry().right() == focus_label.geometry().right(), \
+        'both labels should end at the same place, next to the field and button'
+    assert spin.x() == button.x(), 'the focus field and the button should start at the same x'
+    panel.close()
+
+
+def test_current_focus_value_does_not_move_the_field_or_button(qapp):
+    panel, form = _focus_form_shown(qapp)
+    before = (panel.single_focus_spin.geometry(), panel.single_current_focus_button.geometry())
+
+    panel.set_current_focus('Focus 345.2')
+    qapp.processEvents()
+
+    assert panel.single_current_focus_label.text() == 'Focus 345.2', \
+        'the label should show the current focus'
+    assert (panel.single_focus_spin.geometry(),
+            panel.single_current_focus_button.geometry()) == before, \
+        'room should be reserved for the value, so the field and button stay put'
+    panel.set_current_focus(None)
+    assert panel.single_current_focus_label.text() == 'Focus —', \
+        'with no value, the label should return to "Focus —"'
+    panel.close()
+
+
 def test_use_current_focus_button_emits_a_request(qapp):
     panel = FocusControlPanel()
     requests = []
@@ -897,12 +952,12 @@ def test_fwhm_label_is_below_use_current_focus(qapp):
 
     assert label_row == button_row + 1, 'the FWHM should be directly below Use current focus'
     assert role == QtWidgets.QFormLayout.ItemRole.SpanningRole, \
-        'the FWHM should span the row, so it starts under "Focus value:"'
+        'the FWHM should span the row, so it starts under the labels'
     panel.resize(800, 300)
     panel.show()
     focus_label = form.labelForField(panel.single_focus_spin)
     assert panel.single_fwhm_label.x() == focus_label.x(), \
-        'the FWHM should line up with the "Focus value:" label'
+        'the FWHM should line up with the "Set focus to:" label'
     panel.close()
     assert panel.single_fwhm_label.text() == 'FWHM: — (pix); — (arcsec)', \
         'before any exposure, the FWHM should show placeholders'

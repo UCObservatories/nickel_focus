@@ -1392,6 +1392,36 @@ def test_use_current_focus_fills_the_single_focus(qapp, fake_hardware):
         "the Single tab's focus should be the current focus, rounded"
 
 
+def test_single_focus_starts_at_the_current_focus(qapp, fake_hardware):
+    sim = fake_hardware['sim']
+    sim.keyword('nickelpoco', 'POCSECPA').value = 352.98
+    window = MainWindow()
+    controller = Controller(window)
+    _deliver_broadcasts(controller)
+    panel = window.control_panel
+
+    assert panel.single_focus_spin.value() == 353, \
+        'the focus value should start at the current focus, rounded'
+    assert panel.single_current_focus_label.text() == 'Focus 353.0', \
+        'the current focus should be shown beside "Use current focus"'
+
+    panel.single_focus_spin.setValue(360)
+    sim.keyword('nickelpoco', 'POCSECPA').value = 347.04
+    _deliver_broadcasts(controller)
+    assert panel.single_focus_spin.value() == 360, \
+        'a later focus value should not overwrite the value entered'
+    assert panel.single_current_focus_label.text() == 'Focus 347.0', \
+        'the current focus label should follow the focus'
+
+
+def test_current_focus_label_without_ktl(qapp):
+    window = MainWindow()
+    Controller(window)
+
+    assert window.control_panel.single_current_focus_label.text() == 'Focus —', \
+        'without a telescope connection the label should read "Focus —"'
+
+
 def test_acquire_at_the_current_focus_does_not_move_it(qapp, caplog, fake_hardware):
     sim = fake_hardware['sim']  # starts with the focus at 340, commanded and actual
     window = MainWindow()

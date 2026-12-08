@@ -291,7 +291,10 @@ sequence"></a>
 "Replay" tab to show a previous sequence, just for the purposes of writing this
 documentation.</figcaption></figure>
 
-<p> The <b>Single Tab</b> takes one exposure at the given <b>Focus value</b>.
+<p> The <b>Single Tab</b> takes one exposure at the focus given by <b>Set focus
+to</b>.  When the GUI starts, this is the telescope's current focus, which is
+always shown beside the <b>Use current focus</b> button (e.g., <b>Focus
+334.1</b>, or <b>Focus —</b> if the value is unavailable).
 After a focus sequence finishes, the focus value is set to the fitted best
 focus, so pressing <b>Acquire</b> without changing it moves the telescope to
 best focus and takes another image that can be used to confirm the best focus.
@@ -308,7 +311,7 @@ by focus value), its FWHM is added to the focus curve, and once there are at
 least three points the fit and best focus are updated.  If no images are loaded,
 the first <b>Single Tab</b> image starts a new set.  You can therefore run your
 own focus sequence by entering a focus value and clicking <b>Acquire</b>,
-repeatedly.  These fits never change the <b>Focus value</b> you have entered;
+repeatedly.  These fits never change the <b>Set focus to</b> value you have entered;
 only a finished <b>Grid</b>, <b>Auto</b>, or <b>Replay</b> sequence sets it.  A
 <b>Single Tab</b> image starts a new set, instead of joining the loaded images,
 after the telescope has been moved, after a <b>Replay</b>, or if its binning
@@ -332,8 +335,8 @@ pending pointing offset) are cleared:
 <li>when you click <b>Clear</b>, on the <b>Single</b>, <b>Grid</b>,
 <b>Auto</b>, or <b>Replay Tab</b>.</li>
 </ul>
-Clearing keeps the "marked" star and the <b>Single Tab</b>'s <b>Focus
-value</b>.  Moves made from another GUI (e.g., POCO) don't clear anything; click
+Clearing keeps the "marked" star and the <b>Single Tab</b>'s <b>Set focus
+to</b> value.  Moves made from another GUI (e.g., POCO) don't clear anything; click
 <b>Clear</b> yourself if the images shown no longer apply.</p>
 
 <p />
