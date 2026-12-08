@@ -186,6 +186,64 @@ def test_replay_reports_missing_files_up_to_the_end(qapp, focus_sweep):
         'the missing files should be named'
 
 
+def _progress_while_running(controller, button):
+    """
+    Start the configured sequence and collect ``button``'s text when it
+    starts and after each step is handled, then wait for the sequence to end.
+    """
+    controller.start_focus_sequence()
+    texts = [button.text()]
+    # Connected after the Controller's slot, so it runs after it.
+    controller.focus_worker.stepComplete.connect(lambda result: texts.append(button.text()))
+    _wait_for_focus_worker(controller)
+    return texts
+
+
+def test_replay_shows_its_progress_on_load(qapp, focus_sweep):
+    window, controller = _make_controller(focus_sweep)
+    button = window.control_panel.replay_load_button
+
+    texts = _progress_while_running(controller, button)
+
+    assert texts == [
+        'Loading image 1/5 ...', 'Loading image 2/5 ...', 'Loading image 3/5 ...',
+        'Loading image 4/5 ...', 'Loading image 5/5 ...', 'Loading image 5/5 ...',
+    ], 'Load should show the image being loaded, out of the total'
+    assert button.text() == 'Load', 'Load should be restored once the sequence ends'
+
+
+def test_grid_and_auto_show_their_progress_on_acquire(qapp, fake_hardware):
+    window = MainWindow()
+    controller = Controller(window)
+    panel = window.control_panel
+    panel.tabs.setCurrentWidget(panel.grid_tab)
+    panel.grid_nstep_spin.setValue(3)
+
+    grid = _progress_while_running(controller, panel.grid_acquire_button)
+
+    assert grid == ['Acquiring step 1/3 ...', 'Acquiring step 2/3 ...',
+                    'Acquiring step 3/3 ...', 'Acquiring step 3/3 ...'], \
+        "Grid's Acquire should show the step under way, out of the total"
+    assert panel.grid_acquire_button.text() == 'Acquire', 'Acquire should be restored'
+
+    panel.tabs.setCurrentWidget(panel.auto_tab)
+    auto = _progress_while_running(controller, panel.auto_acquire_button)
+
+    assert auto[:3] == ['Acquiring step 1 ...', 'Acquiring step 2 ...', 'Acquiring step 3 ...'], \
+        "Auto's Acquire should show the step under way, with no total"
+    assert panel.auto_acquire_button.text() == 'Acquire', 'Acquire should be restored'
+
+
+def test_a_failed_sequence_restores_the_button(qapp, focus_sweep):
+    focus_sweep['files'][2].unlink()  # the third image is missing: the sequence can't start
+    window, controller = _make_controller(focus_sweep)
+
+    controller.start_focus_sequence()
+
+    assert window.control_panel.replay_load_button.text() == 'Load', \
+        'a sequence that never starts should leave Load as it was'
+
+
 def test_archive_sequence_never_uses_hardware(qapp, focus_sweep, fake_hardware):
     # With the (fake) telescope and camera connected, as at the telescope, a
     # Replay run must still never use them.

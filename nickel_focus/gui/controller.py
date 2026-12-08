@@ -190,6 +190,9 @@ class Controller(QtCore.QObject):
         # exposure: only its hardware handles matter (see
         # `take_single_exposure`); the result joins `focus_sequence`.
         self._single_sequence = None
+        # The type of the last sequence started (see
+        # FocusControlPanel.get_focus_sequence_type), for its progress.
+        self._sequence_type = None
 
         # The dataset's selected stars (see _on_star_added/_on_star_removed),
         # plotted and fit on the focus curve; None with no dataset.
@@ -321,12 +324,26 @@ class Controller(QtCore.QObject):
         self.clear_data('a new sequence')
         self.focus_sequence = focus_sequence
         self._selection = StarSelection()
+        self._sequence_type = focus_sequence_type
+        self.window.control_panel.show_sequence_progress(
+            focus_sequence_type, 1, self._progress_total()
+        )
 
         exp_kwargs = (
             None if focus_sequence_type == 'archive'
             else self.window.control_panel.get_exposure_config()
         )
         self._start_focus_worker(self.focus_sequence, mode='step', exp_kwargs=exp_kwargs)
+
+    def _progress_total(self):
+        """
+        The number of steps to show in the running sequence's progress: a
+        Grid's or Replay's, or None for an Auto sequence, whose length isn't
+        known in advance.
+        """
+        if self._sequence_type == 'automated':
+            return None
+        return self.focus_sequence.expected_steps
 
     def _build_archive_focus_sequence(self, config):
         """
@@ -816,9 +833,21 @@ class Controller(QtCore.QObject):
         Handle one :class:`~nickel_focus.focus.StepResult` from the worker's
         :attr:`~nickel_focus.gui.model.focus_worker.FocusWorker.stepComplete`
         signal: add it to the selection (as the first star), update the
-        image/curve panels, and log the step.
+        image/curve panels, and log the step.  While a sequence runs (not a
+        reanalysis), its tab's start button shows the next step as under way
+        (see
+        :meth:`~nickel_focus.gui.views.focus_control_panel.FocusControlPanel.show_sequence_progress`);
+        the buttons are restored when the worker finishes.
         """
         is_reanalyze = self.focus_worker is not None and self.focus_worker.mode == 'reanalyze'
+        stepping = self.focus_worker is not None and self.focus_worker.mode == 'step'
+        if stepping and self.focus_sequence is not None:
+            # The next step is under way, unless that was the last.
+            total = self._progress_total()
+            if total is None or result.index + 2 <= total:
+                self.window.control_panel.show_sequence_progress(
+                    self._sequence_type, result.index + 2, total
+                )
         if self._selection is None:
             self._selection = StarSelection()
         self._selection.append(result)
@@ -1077,6 +1106,7 @@ class Controller(QtCore.QObject):
             self.focus_worker.wait()
         self.focus_worker = None
         self._single_sequence = None
+        self.window.control_panel.reset_sequence_progress()
         self._set_running(False)
 
     def _on_source_selected(self, x, y):

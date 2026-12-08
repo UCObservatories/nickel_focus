@@ -1160,7 +1160,8 @@ class FocusControlPanel(QtWidgets.QWidget):
             '\'r\' over the image to fit the whole frame in view '
             'again.<br><br>'
             '<b>Acquire / Load</b> — run the action configured in that '
-            'tab.<br>'
+            'tab. While a Grid, Auto, or Replay sequence runs, the button '
+            'shows the step under way (e.g. "Acquiring step 2/5 ...").<br>'
             '<b>Clear</b> — remove all images and FWHM measurements (and a '
             'pending pointing offset). Starting a Grid, Auto, or Replay '
             'sequence also clears them; "Move to Target" and "Offset by ..." '
@@ -1463,6 +1464,37 @@ class FocusControlPanel(QtWidgets.QWidget):
         """
         self.slew_offset_button.setEnabled(self._offset_pending and not self._running)
         self.single_mark_button.setEnabled(self._mark_available and not self._running)
+
+    def show_sequence_progress(self, sequence_type, step, total=None):
+        """
+        Show a running sequence's progress on its tab's (disabled) start
+        button: ``'Acquiring step 2/5 ...'`` on Grid's Acquire,
+        ``'Acquiring step 2 ...'`` on Auto's, or ``'Loading image 2/5 ...'``
+        on Replay's Load.  See :meth:`reset_sequence_progress`.
+
+        Parameters
+        ----------
+        sequence_type : :obj:`str`
+            ``'grid'``, ``'automated'``, or ``'archive'`` (see
+            :meth:`get_focus_sequence_type`).
+        step : :obj:`int`
+            The step under way, from 1.
+        total : :obj:`int`, optional
+            The number of steps, if known.
+        """
+        button, verb = {
+            'grid': (self.grid_acquire_button, 'Acquiring step'),
+            'automated': (self.auto_acquire_button, 'Acquiring step'),
+            'archive': (self.replay_load_button, 'Loading image'),
+        }[sequence_type]
+        count = f'{step}' if total is None else f'{step}/{total}'
+        button.setText(f'{verb} {count} ...')
+
+    def reset_sequence_progress(self):
+        """Return the Grid, Auto, and Replay start buttons to "Acquire" and "Load"."""
+        self.grid_acquire_button.setText('Acquire')
+        self.auto_acquire_button.setText('Acquire')
+        self.replay_load_button.setText('Load')
 
     def set_stopping(self):
         """

@@ -1058,3 +1058,24 @@ def test_set_single_fwhm(qapp):
     panel.set_single_fwhm(None, None)
     assert panel.single_fwhm_label.text() == 'FWHM: — (pix); — (arcsec)', \
         'with no measurement, both values should be placeholders'
+
+
+# -- sequence progress on the start buttons -------------------------------------------
+
+def test_sequence_progress_on_each_start_button(qapp):
+    panel = FocusControlPanel()
+
+    panel.show_sequence_progress('grid', 1, 5)
+    panel.show_sequence_progress('automated', 3)
+    panel.show_sequence_progress('archive', 2, 7)
+
+    assert panel.grid_acquire_button.text() == 'Acquiring step 1/5 ...', \
+        "Grid's Acquire should show the step and the total"
+    assert panel.auto_acquire_button.text() == 'Acquiring step 3 ...', \
+        "Auto's Acquire should show the step, with no total"
+    assert panel.replay_load_button.text() == 'Loading image 2/7 ...', \
+        "Replay's Load should show the image and the total"
+    panel.reset_sequence_progress()
+    assert [b.text() for b in (panel.grid_acquire_button, panel.auto_acquire_button,
+                               panel.replay_load_button)] == ['Acquire', 'Acquire', 'Load'], \
+        'resetting should restore the buttons\' labels'

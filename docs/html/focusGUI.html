@@ -213,7 +213,11 @@ use of these sequences with the <b>Replay Tab</b>; see below).</li>
 </ul>
 </p>
 
-<p> In either tab, click <b>Acquire</b> to start the sequence.  Starting a
+<p> In either tab, click <b>Acquire</b> to start the sequence.  While it runs,
+the button shows the step under way: <b>Acquiring step 2/5 ...</b> on the
+<b>Grid Tab</b>, or <b>Acquiring step 2 ...</b> on the <b>Auto Tab</b> (whose
+number of steps isn't known in advance), and it returns to <b>Acquire</b> when
+the sequence ends.  Starting a
 sequence clears any images and measurements already shown.  The <b>Clear</b>
 button beside <b>Acquire</b> clears them without starting a sequence.  You can
 click the <b>Interrupt</b> button, below <b>Acquire</b> and <b>Clear</b>, to stop
@@ -367,7 +371,8 @@ or may not be possible).</li>
 </ul>
 The fields that don't apply to your choice are grayed out.  The exposures are
 expected to be numbered consecutively.  Click <b>Load</b> to reload the
-sequence and redo the FWHM analysis.  The results are displayed exactly as for a live
+sequence and redo the FWHM analysis; while it runs, the button shows the image
+being loaded, e.g. <b>Loading image 2/5 ...</b>.  The results are displayed exactly as for a live
 sequence, and the <b>a</b>, <b>d</b>, and <b>m</b> keys work exactly the same.
 (Note the <b>Replay Tab</b> was used to construct Figure 4.)  <b>Clear</b>,
 beside <b>Load</b>, clears the images and measurements.  A <b>Single Tab</b>
