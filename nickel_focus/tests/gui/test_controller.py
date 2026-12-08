@@ -1393,7 +1393,7 @@ def test_an_edited_name_is_recorded(qapp, fake_hardware):
     sim = fake_hardware['sim']
     _find_focus_star(controller, window, sim)
     _point_at_target(controller, window, sim)
-    type_text(window.control_panel.slew_target_name_edit, 'HD 12345')
+    type_and_enter(window.control_panel.slew_target_name_edit, 'HD 12345')
 
     _run_grid(controller, window)
 
@@ -1439,12 +1439,12 @@ def test_sequence_object_is_unknown_for_typed_coordinates(qapp, fake_hardware):
     controller = Controller(window)
     sim = fake_hardware['sim']
     _find_focus_star(controller, window, sim)
-    type_text(window.control_panel.slew_target_ra_edit, '01:00:00')
+    type_and_enter(window.control_panel.slew_target_ra_edit, '01:00:00')
 
     _run_grid(controller, window)
 
     assert window.control_panel.get_target_name() is None, \
-        'typing coordinates should clear the target name'
+        'accepting typed coordinates should clear the target name'
     assert sim.keyword('nscicam', 'OBJECT').writes[0] == 'unknown: focus=340.0', \
         "typed coordinates should give the object name 'unknown'"
 
@@ -2343,3 +2343,45 @@ def test_adding_a_star_does_not_change_the_focus_value(qapp, three_star_sweep):
     assert 'Refit' in _log_text(window), 'setup: adding a star should refit'
     assert panel.single_focus_spin.value() == 333, \
         'a refit after adding a star should not overwrite the focus value'
+
+
+# -- entry boxes ----------------------------------------------------------------------
+
+def test_a_refused_button_is_logged_and_does_nothing(qapp, fake_hardware, caplog):
+    window = MainWindow()
+    controller = Controller(window)
+    panel = window.control_panel
+    panel.tabs.setCurrentWidget(panel.single_tab)
+    type_text(panel.single_focus_spin, '360')
+
+    with caplog.at_level(logging.INFO, logger='nickel_focus'):
+        panel.single_acquire_button.click()
+
+    assert controller.focus_worker is None, 'no exposure should be taken'
+    assert fake_hardware['sim'].exposure_count == 0, 'the camera should not be used'
+    assert any(r.levelname == 'WARNING' and '"Set focus to" has an edit' in r.getMessage()
+               for r in caplog.records), 'the refusal should be logged as a warning'
+
+
+def test_accepting_the_focus_does_not_move_it(qapp, fake_hardware):
+    window = MainWindow()
+    controller = Controller(window)  # noqa: F841 (kept alive, with its connections)
+    panel = window.control_panel
+    sim = fake_hardware['sim']
+
+    type_and_enter(panel.single_focus_spin, '360')
+
+    assert panel.single_focus_spin.committed_value() == 360, 'setup: the value should be accepted'
+    assert sim.keyword('nickelpoco', 'POCSECPD').writes == [], \
+        'accepting a focus value should not move the focus'
+
+
+def test_an_invalid_coordinate_is_logged(qapp, fake_hardware, caplog):
+    window = MainWindow()
+    controller = Controller(window)  # noqa: F841 (kept alive, with its connections)
+
+    with caplog.at_level(logging.INFO, logger='nickel_focus'):
+        type_and_enter(window.control_panel.slew_target_dec_edit, 'north')
+
+    assert any(r.levelname == 'WARNING' and 'Dec "north" is not valid' in r.getMessage()
+               for r in caplog.records), 'an invalid value should be logged as a warning'

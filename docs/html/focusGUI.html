@@ -41,6 +41,19 @@ process (like performing a focus sequence or moving the telescope),
 functionality that would interrupt that process (like starting a second
 sequence) will be disabled.</p>
 
+<p> <b>Entering values:</b> every entry box in the GUI works like the
+data-acquisition GUI's exposure time.  When you change a value, the box turns
+light red; press <b>Enter</b> to accept the new value (the box turns white again),
+or <b>Esc</b> to go back to the previous one.  Accepting a value only sets it
+for the next command; e.g., accepting a new <b>Set focus to</b> value does not
+move the focus, which only happens when you click <b>Acquire</b>.  (The
+exposure time is the exception: it is the camera's own setting, so accepting it
+changes the camera.)  A button that would use a light-red box does nothing, and
+the <b>Log Tab</b> says which box needs <b>Enter</b> or <b>Esc</b>.  An RA or
+Dec that isn't valid, or a starlist file or data directory that doesn't exist,
+isn't accepted: the box stays light red, and the <b>Log Tab</b> says why.
+Pressing <b>Enter</b> never clicks a button.</p>
+
 <p> The GUI connects to the telescope and camera through KTL.  The row of
 colored symbols next to the "Quit" button indicate the status of various connections.
 <ul>
@@ -187,13 +200,14 @@ finishes.</li>
 they always show its current settings and they're the same on all three tabs.
 Choosing a <b>Speed</b> or <b>Binning</b> changes the camera immediately.  As in
 the data-acquisition GUI, a new <b>Exposure time</b> turns the box light red
-until you press <b>Enter</b> to confirm the change.</li>
+until you press <b>Enter</b> to confirm the change, which also sends it to the
+camera.</li>
 </ul>
 
 <p> Each exposure's object name (the camera's <b>OBJECT</b>) is set for you, as
 the target's name and the focus value, e.g. <b>Focusing03: focus=345.0</b>.  The
-name is the <b>Name</b> on the <b>Slew Tab</b>.  Typing new target coordinates
-clears it.  If there's no name, or the telescope is more than 2 arcminutes from
+name is the <b>Name</b> on the <b>Slew Tab</b>.  Entering new target coordinates
+(and pressing <b>Enter</b>) clears it.  If there's no name, or the telescope is more than 2 arcminutes from
 the target coordinates, the name is recorded as <b>unknown</b>.  </p>
 
 <p>

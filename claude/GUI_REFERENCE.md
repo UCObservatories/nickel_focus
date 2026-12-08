@@ -131,6 +131,27 @@ values:
   exposure time is an `ExposureTimeSpinBox`: like the data-acquisition GUI,
   an edit turns it light red and takes effect only when Enter is pressed;
   until then `get_exposure_config` reports the previous (committed) value.
+  Every other entry box works the same way (see below), but accepting its
+  value only records it for the next request.
+- **Entry boxes.** All 23 (Slew: Name, RA, Dec, Starlist, Target pattern;
+  the three exposure times; Single: Set focus to; Grid and Auto: their
+  three focus fields; Replay: Data directory, Prefix, Suffix, Obsnum Start,
+  End, and the focus grid) share `focus_control_panel._AcceptedEdit`, via
+  `AcceptedSpinBox`, `ExposureTimeSpinBox`, and `AcceptedLineEdit`: a user
+  edit is pending (light red, `PENDING_COLOR`), Enter accepts it (after a
+  check: `_check_ra`, `_check_dec`, `_check_file`, `_check_directory`;
+  a failure stays pending and emits `valueRejected`), Esc undoes it, and
+  values set by the program (`setValue`/`setText`/`set_committed_value`)
+  are accepted as set. Enter is consumed by the box, and no button is a
+  default button (`setAutoDefault(False)`), so Enter never clicks one.
+  Getters (`get_focus_sequence_config`, `get_target_coordinates`,
+  `get_target_name`, `get_exposure_config`) read accepted values only.
+  Each action button is wrapped by `_if_accepted(boxes, action)`, which
+  refuses while any box the action uses is pending (Replay: only the boxes
+  for its focus source, `_replay_boxes`). Refusals and rejected values go
+  out on `FocusControlPanel.inputNotAccepted`, which the Controller logs as
+  warnings. The target Name clears when an RA or Dec edit is accepted, not
+  as it's typed.
   `Controller._on_exposure_setting_edited` shows the new value on all three
   tabs and writes it with `cam.cfg.configure(...)` **on the GUI thread**
   (deliberately: settings changes are quick, and blocking the GUI while a
@@ -513,4 +534,5 @@ tagging releases, it holds the short commit hash current as of each entry.
 | `fb7551d` | 2026-12-08 | One dataset: a single exposure joins the loaded images (plotted, refit, always displayed), or starts a new set with none loaded, after a Replay, with a different binning, or after a Move to Target or "Offset by ..." (which queue a clear for the next image). New "Clear" buttons on Single (beside Acquire), Grid and Auto (beside Acquire, with Interrupt moved below across the full width), and Replay (beside Load). The Single tab's FWHM describes the displayed image. Only a finished sequence sets the Single tab's focus value. |
 | `981a34f` | 2026-12-08 | Single tab: the focus field is labeled "Set focus to:" and starts at the current focus (the first `POCSECPA` value received); the current focus (`Focus 345.2`, or `Focus —`) is shown right-justified beside "Use current focus". |
 | `9b996fa` | 2026-12-08 | Replay: "Get focus from:" "File OBJECT" (the default; each exposure's focus is read from its `OBJECT`, for Obsnum Start to End, so Auto sequences replay in any order) or "Entry" (the focus grid, as before). The Obsnum is now "Obsnum Start:"/"End:", moved to the right-hand box below the focus source; fields that don't apply are grayed out. |
-| (uncommitted) | 2026-12-08 | While a sequence runs, the Grid/Auto Acquire button reads `Acquiring step 2/5 ...` (`Acquiring step 2 ...` for Auto) and Replay's Load `Loading image 2/5 ...`; they return to Acquire/Load when it ends. |
+| `5f80e9e` | 2026-12-08 | While a sequence runs, the Grid/Auto Acquire button reads `Acquiring step 2/5 ...` (`Acquiring step 2 ...` for Auto) and Replay's Load `Loading image 2/5 ...`; they return to Acquire/Load when it ends. |
+| (uncommitted) | 2026-12-08 | Every entry box works like the exposure time: an edit is light red until Enter accepts it (Esc undoes it), and accepting only records the value for the next command (only the exposure time goes to the camera). RA, Dec, Starlist, and Data directory are checked on Enter. A button that would use an unaccepted edit does nothing and says so in the Log. Enter never clicks a button. The target Name clears when typed coordinates are accepted. |

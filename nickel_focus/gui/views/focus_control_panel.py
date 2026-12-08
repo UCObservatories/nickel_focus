@@ -10,78 +10,150 @@ that's the Controller's job.
 from pathlib import Path
 import re
 
+from astropy.coordinates import Angle
+
 from nickel_focus.gui.qt import QtCore, QtGui, QtWidgets
 
 
-def _int_spin(minimum, maximum, value):
-    """
-    A :class:`PySide6.QtWidgets.QSpinBox` with no increment/decrement buttons.
-    """
-    spin = QtWidgets.QSpinBox()
-    spin.setRange(minimum, maximum)
-    spin.setValue(value)
-    spin.setButtonSymbols(QtWidgets.QAbstractSpinBox.ButtonSymbols.NoButtons)
-    return spin
+PENDING_COLOR = '#ffcdd2'
+"""The background (light red) of an entry box holding an edit not yet accepted."""
 
 
-def _float_spin(minimum, maximum, value):
+class _AcceptedEdit:
     """
-    A :class:`PySide6.QtWidgets.QDoubleSpinBox` with no increment/decrement
-    buttons.
+    The accept/undo behavior shared by every entry box (see
+    :class:`AcceptedSpinBox`, :class:`ExposureTimeSpinBox`,
+    :class:`AcceptedLineEdit`), like the data-acquisition GUI's exposure
+    time.
+
+    - **Pending:** an edit by the user turns the background light red
+      (:data:`PENDING_COLOR`); the box still shows it, but
+      :meth:`committed_value` -- what every request uses -- is unchanged.
+    - **Enter** accepts a pending edit: the value is checked (see
+      :meth:`_check`), and, if it's acceptable, committed (the red clears and
+      ``valueCommitted`` is emitted), or else left pending, with
+      ``valueRejected`` emitted with the reason.  Enter is consumed either
+      way, so it never reaches anything else (e.g. a button).
+    - **Esc** undoes a pending edit, restoring the committed value.
+    - **Values set by the program** (``setValue``/``setText``,
+      :meth:`set_committed_value`) are committed as they're set.
+
+    A box only *records* the value: committing it changes nothing else,
+    unless something is connected to ``valueCommitted`` (as the exposure
+    time is, to the camera).  Subclasses define the ``valueCommitted`` and
+    ``valueRejected`` signals, :attr:`PENDING_STYLE`, and the value accessors
+    :meth:`_shown` and :meth:`_show`, and call :meth:`_init_accepted` once
+    the box shows its initial value.
+
+    Attributes
+    ----------
+    field_name : :obj:`str`
+        The box's name for messages, e.g. ``'Start focus'``.
     """
-    spin = QtWidgets.QDoubleSpinBox()
-    spin.setRange(minimum, maximum)
-    spin.setValue(value)
-    spin.setButtonSymbols(QtWidgets.QAbstractSpinBox.ButtonSymbols.NoButtons)
-    return spin
+
+    def _init_accepted(self, field_name):
+        self.field_name = field_name
+        self._committed = self._shown()
+        self._pending = False
+
+    def committed_value(self):
+        """The last committed value (ignoring any pending edit)."""
+        return self._committed
+
+    def is_pending(self):
+        """Whether the box holds an edit that hasn't been accepted."""
+        return self._pending
+
+    def set_committed_value(self, value):
+        """Show ``value`` as the committed value, discarding any pending edit."""
+        self._show(value)
+        self._committed = self._shown()
+        self._set_pending(False)
+
+    def _on_user_edit(self, *_):
+        self._set_pending(True)
+
+    def _set_pending(self, pending):
+        self._pending = pending
+        self.setStyleSheet(self.PENDING_STYLE if pending else '')
+
+    def _check(self, value):
+        """Why ``value`` can't be accepted, or None if it can (always, by default)."""
+        return None
+
+    def _accept(self):
+        """Commit the pending edit, if it passes :meth:`_check`."""
+        value = self._shown()
+        error = self._check(value)
+        if error is not None:
+            self.valueRejected.emit(error)
+            return
+        self._committed = value
+        self._set_pending(False)
+        self.valueCommitted.emit(value)
+
+    def _key_pressed(self, event, base):
+        """
+        Handle Enter and Esc as described in the class docstring; pass every
+        other key to ``base`` (the Qt class's ``keyPressEvent``).
+        """
+        key = event.key()
+        if key in (QtCore.Qt.Key.Key_Return, QtCore.Qt.Key.Key_Enter):
+            base(self, event)  # e.g. a spin box interprets its text
+            if self._pending:
+                self._accept()
+            event.accept()
+            return
+        if key == QtCore.Qt.Key.Key_Escape and self._pending:
+            self.set_committed_value(self._committed)
+            event.accept()
+            return
+        base(self, event)
 
 
-class ExposureTimeSpinBox(QtWidgets.QDoubleSpinBox):
+class AcceptedSpinBox(_AcceptedEdit, QtWidgets.QSpinBox):
     """
-    An exposure-time field whose edits take effect only when Enter is pressed,
-    like the data-acquisition GUI's.
+    A whole-number entry box (e.g. a focus value or a number of steps), with
+    no increment/decrement buttons, whose edits take effect only when
+    accepted with Enter (see :class:`_AcceptedEdit`).
 
-    While the field holds an edit that hasn't been committed, its background is
-    light red.  Pressing Enter commits it: the background clears and
-    :attr:`valueCommitted` is emitted.  Values set by the program
-    (:meth:`set_committed_value`) are committed as they're set.  The committed
-    value -- not an uncommitted edit -- is what :meth:`committed_value`
-    returns.
+    Parameters
+    ----------
+    minimum, maximum, value : :obj:`int`
+        The range and initial value.
+    field_name : :obj:`str`
+        The box's name for messages.
 
     Attributes
     ----------
     valueCommitted : :class:`PySide6.QtCore.Signal`
-        Emitted with the new value when the user presses Enter.
+        Emitted with the value when the user accepts an edit.
+    valueRejected : :class:`PySide6.QtCore.Signal`
+        Never emitted: any value in range is acceptable.
     """
-    valueCommitted = QtCore.Signal(float)
+    valueCommitted = QtCore.Signal(int)
+    valueRejected = QtCore.Signal(str)
 
-    PENDING_STYLE = 'QDoubleSpinBox { background-color: #ffcdd2; }'
-    """Style sheet for a field with an uncommitted edit (light red)."""
+    PENDING_STYLE = f'QSpinBox {{ background-color: {PENDING_COLOR}; }}'
+    """Style sheet for a box with a pending edit (light red)."""
 
-    def __init__(self, minimum, maximum, value, parent=None):
+    def __init__(self, minimum, maximum, value, field_name, parent=None):
         super().__init__(parent)
         self.setRange(minimum, maximum)
-        # The camera reports exposure times to the millisecond.
-        self.setDecimals(3)
-        self.setValue(value)
+        QtWidgets.QSpinBox.setValue(self, value)
         self.setButtonSymbols(QtWidgets.QAbstractSpinBox.ButtonSymbols.NoButtons)
-        self._committed = self.value()
-        self._pending = False
-        self.lineEdit().textEdited.connect(lambda text: self._set_pending(True))
+        self._init_accepted(field_name)
+        self.lineEdit().textEdited.connect(self._on_user_edit)
 
-    def committed_value(self):
-        """The last committed value (ignoring any uncommitted edit)."""
-        return self._committed
+    def _shown(self):
+        return self.value()
 
-    def is_pending(self):
-        """Whether the field holds an uncommitted edit."""
-        return self._pending
+    def _show(self, value):
+        QtWidgets.QSpinBox.setValue(self, value)
 
-    def set_committed_value(self, value):
-        """Show ``value`` as the committed value, discarding any uncommitted edit."""
-        self.setValue(value)
-        self._committed = self.value()
-        self._set_pending(False)
+    def setValue(self, value):
+        """Set and commit ``value`` (a value set by the program)."""
+        self.set_committed_value(value)
 
     def stepBy(self, steps):
         """Arrow-key/wheel steps are edits like any other: pending until Enter."""
@@ -89,17 +161,157 @@ class ExposureTimeSpinBox(QtWidgets.QDoubleSpinBox):
         self._set_pending(True)
 
     def keyPressEvent(self, event):
-        """Commit the edit on Enter/Return."""
-        if event.key() in (QtCore.Qt.Key.Key_Return, QtCore.Qt.Key.Key_Enter):
-            self.interpretText()
-            self._committed = self.value()
-            self._set_pending(False)
-            self.valueCommitted.emit(self._committed)
-        super().keyPressEvent(event)
+        """Accept with Enter, undo with Esc (see :class:`_AcceptedEdit`)."""
+        self._key_pressed(event, QtWidgets.QSpinBox.keyPressEvent)
 
-    def _set_pending(self, pending):
-        self._pending = pending
-        self.setStyleSheet(self.PENDING_STYLE if pending else '')
+
+class ExposureTimeSpinBox(_AcceptedEdit, QtWidgets.QDoubleSpinBox):
+    """
+    An exposure-time box (seconds, to the millisecond, as the camera reports
+    them), with no increment/decrement buttons, whose edits take effect only
+    when accepted with Enter (see :class:`_AcceptedEdit`), like the
+    data-acquisition GUI's.
+
+    Parameters
+    ----------
+    minimum, maximum, value : :obj:`float`
+        The range and initial value.
+    field_name : :obj:`str`, optional
+        The box's name for messages.
+
+    Attributes
+    ----------
+    valueCommitted : :class:`PySide6.QtCore.Signal`
+        Emitted with the value when the user accepts an edit.
+    valueRejected : :class:`PySide6.QtCore.Signal`
+        Never emitted: any value in range is acceptable.
+    """
+    valueCommitted = QtCore.Signal(float)
+    valueRejected = QtCore.Signal(str)
+
+    PENDING_STYLE = f'QDoubleSpinBox {{ background-color: {PENDING_COLOR}; }}'
+    """Style sheet for a box with a pending edit (light red)."""
+
+    def __init__(self, minimum, maximum, value, field_name='Exposure time', parent=None):
+        super().__init__(parent)
+        self.setRange(minimum, maximum)
+        # The camera reports exposure times to the millisecond.
+        self.setDecimals(3)
+        QtWidgets.QDoubleSpinBox.setValue(self, value)
+        self.setButtonSymbols(QtWidgets.QAbstractSpinBox.ButtonSymbols.NoButtons)
+        self._init_accepted(field_name)
+        self.lineEdit().textEdited.connect(self._on_user_edit)
+
+    def _shown(self):
+        return self.value()
+
+    def _show(self, value):
+        QtWidgets.QDoubleSpinBox.setValue(self, value)
+
+    def setValue(self, value):
+        """Set and commit ``value`` (a value set by the program)."""
+        self.set_committed_value(value)
+
+    def stepBy(self, steps):
+        """Arrow-key/wheel steps are edits like any other: pending until Enter."""
+        super().stepBy(steps)
+        self._set_pending(True)
+
+    def keyPressEvent(self, event):
+        """Accept with Enter, undo with Esc (see :class:`_AcceptedEdit`)."""
+        self._key_pressed(event, QtWidgets.QDoubleSpinBox.keyPressEvent)
+
+
+class AcceptedLineEdit(_AcceptedEdit, QtWidgets.QLineEdit):
+    """
+    A text entry box whose edits take effect only when accepted with Enter
+    (see :class:`_AcceptedEdit`), optionally only if they pass a check.
+
+    Parameters
+    ----------
+    text : :obj:`str`
+        The initial text.
+    field_name : :obj:`str`
+        The box's name for messages.
+    check : callable, optional
+        Called with the text when an edit is accepted; returns why it can't
+        be accepted (a :obj:`str`), or None if it can.
+
+    Attributes
+    ----------
+    valueCommitted : :class:`PySide6.QtCore.Signal`
+        Emitted with the text when the user accepts an edit.
+    valueRejected : :class:`PySide6.QtCore.Signal`
+        Emitted with the reason when an edit fails ``check``.
+    """
+    valueCommitted = QtCore.Signal(str)
+    valueRejected = QtCore.Signal(str)
+
+    PENDING_STYLE = f'QLineEdit {{ background-color: {PENDING_COLOR}; }}'
+    """Style sheet for a box with a pending edit (light red)."""
+
+    def __init__(self, text, field_name, check=None, parent=None):
+        super().__init__(text, parent)
+        self._text_check = check
+        self._init_accepted(field_name)
+        self.textEdited.connect(self._on_user_edit)
+
+    def _shown(self):
+        return self.text()
+
+    def _show(self, value):
+        QtWidgets.QLineEdit.setText(self, value)
+
+    def setText(self, text):
+        """Set and commit ``text`` (text set by the program)."""
+        self.set_committed_value(text)
+
+    def _check(self, value):
+        return None if self._text_check is None else self._text_check(value)
+
+    def keyPressEvent(self, event):
+        """Accept with Enter, undo with Esc (see :class:`_AcceptedEdit`)."""
+        self._key_pressed(event, QtWidgets.QLineEdit.keyPressEvent)
+
+
+def _check_angle(text, name, unit, low, high, example):
+    """
+    Why ``text`` isn't an acceptable sexagesimal ``name``, or None if it is
+    (or is empty: nothing entered yet).
+    """
+    if text.strip() == '':
+        return None
+    try:
+        value = Angle(text, unit=unit).to_value(unit)
+    except (ValueError, TypeError):
+        return f'{name} "{text}" is not valid (e.g. {example}).'
+    if not low <= value < high:
+        return f'{name} "{text}" is out of range.'
+    return None
+
+
+def _check_ra(text):
+    """Why ``text`` isn't an acceptable RA (hours), or None."""
+    return _check_angle(text, 'RA', 'hourangle', 0., 24., '05:30:00')
+
+
+def _check_dec(text):
+    """Why ``text`` isn't an acceptable Dec (degrees), or None."""
+    return _check_angle(text, 'Dec', 'deg', -90., 90.0000001, '+20:15:00')
+
+
+def _check_file(text):
+    """Why ``text`` isn't an existing file, or None (also if empty)."""
+    if text.strip() == '' or Path(text).expanduser().is_file():
+        return None
+    return f'No file "{text}".'
+
+
+def _check_directory(text):
+    """Why ``text`` isn't an existing directory, or None."""
+    if Path(text).expanduser().is_dir():
+        return None
+    return f'No directory "{text}".'
 
 
 class LogView(QtWidgets.QPlainTextEdit):
@@ -507,6 +719,16 @@ class FocusControlPanel(QtWidgets.QWidget):
     the camera in step with them, is the Controller's job (via
     :meth:`~nickel_focus.gui.views.focus_control_panel.FocusControlPanel.set_exposure_config`).
 
+    Every entry box, on every tab, takes an edit only when it's accepted with
+    Enter (and Esc undoes it; see :class:`_AcceptedEdit`): until then it's
+    light red and every request uses its last accepted value.  Accepting a
+    value only records it for the next request -- except the exposure time,
+    which is the camera's setting (above).  A button whose request uses a
+    box holding an edit that hasn't been accepted does nothing but report it
+    (:attr:`inputNotAccepted`; see :meth:`_if_accepted`), as does an Enter on
+    a value that can't be accepted (an invalid RA or Dec, or a starlist file
+    or data directory that doesn't exist).  Enter never clicks a button.
+
     The Single tab doubles as "move to best focus": its focus field defaults to
     the most recent sequence's fitted best focus (via
     :meth:`~nickel_focus.gui.views.focus_control_panel.FocusControlPanel.show_best_focus`),
@@ -562,6 +784,10 @@ class FocusControlPanel(QtWidgets.QWidget):
         Emitted when the Slew tab's "Offset by ..." button is clicked; the
         Controller should apply its pending pointing offset (see
         :meth:`~nickel_focus.gui.views.focus_control_panel.FocusControlPanel.show_pointing_offset`).
+    inputNotAccepted : :class:`PySide6.QtCore.Signal`
+        Emitted with a message when an entry box's edit can't be accepted
+        (see :class:`_AcceptedEdit`), or a button is refused because a box it
+        uses holds an edit that hasn't been accepted; the Controller logs it.
     clearRequested : :class:`PySide6.QtCore.Signal`
         Emitted when "Clear" is clicked on the Single, Grid, Auto, or Replay
         tab; the Controller should clear the images and measurements.
@@ -591,6 +817,7 @@ class FocusControlPanel(QtWidgets.QWidget):
     applyPointingOffsetRequested = QtCore.Signal()
     markCenteredRequested = QtCore.Signal()
     clearRequested = QtCore.Signal()
+    inputNotAccepted = QtCore.Signal(str)
     exposureSettingEdited = QtCore.Signal(str, object)
 
     NO_POINTING_OFFSET = 'Offset by —'
@@ -705,7 +932,51 @@ class FocusControlPanel(QtWidgets.QWidget):
         layout.setContentsMargins(0, 0, 0, 0)
         self._update_replay_fields()
 
+        # Enter only ever accepts an entry box's edit: no button is a
+        # "default" button that Enter would click.
+        for button in self.findChildren(QtWidgets.QPushButton):
+            button.setAutoDefault(False)
+            button.setDefault(False)
+        for box in self.entry_boxes():
+            box.valueRejected.connect(self.inputNotAccepted.emit)
+
     # -- widget construction ----------------------------------------------
+
+    def _if_accepted(self, boxes, action):
+        """
+        A slot for a button that runs ``action`` -- unless any of ``boxes()``
+        (the entry boxes the action uses) holds an edit that hasn't been
+        accepted, in which case nothing runs and
+        :attr:`~nickel_focus.gui.views.focus_control_panel.FocusControlPanel.inputNotAccepted`
+        says which, so an action never uses a value the user didn't accept.
+        """
+        def slot():
+            pending = [box.field_name for box in boxes() if box.is_pending()]
+            if not pending:
+                action()
+                return
+            names = ', '.join(f'"{name}"' for name in pending)
+            have = 'has an edit' if len(pending) == 1 else 'have edits'
+            self.inputNotAccepted.emit(
+                f"{names} {have} that hasn't been accepted: press Enter to accept, or Esc to "
+                'undo.'
+            )
+        return slot
+
+    def entry_boxes(self):
+        """Every entry box (see :class:`_AcceptedEdit`), on every tab."""
+        return [box for box in self.findChildren(QtWidgets.QWidget)
+                if isinstance(box, _AcceptedEdit)]
+
+    def _replay_boxes(self):
+        """The Replay entry boxes that apply to its focus source (see :meth:`_update_replay_fields`)."""
+        boxes = [self.replay_datadir_edit, self.replay_prefix_edit, self.replay_suffix_edit,
+                 self.replay_obsnum_spin]
+        if self.replay_focus_source_choice.current() == self.REPLAY_FOCUS_ENTRY:
+            boxes += [self.replay_start_spin, self.replay_step_spin, self.replay_nstep_spin]
+        else:
+            boxes.append(self.replay_obsnum_end_spin)
+        return boxes
 
     def _build_clear_button(self):
         """A "Clear" button wired to :attr:`clearRequested`."""
@@ -713,7 +984,7 @@ class FocusControlPanel(QtWidgets.QWidget):
         button.clicked.connect(self.clearRequested.emit)
         return button
 
-    def _build_acquire_clear_rows(self):
+    def _build_acquire_clear_rows(self, boxes):
         """
         The Grid and Auto tabs' buttons (the only two tabs with a running,
         interruptible sequence): an "Acquire"/"Clear" pair, with "Acquire"
@@ -725,7 +996,14 @@ class FocusControlPanel(QtWidgets.QWidget):
         :meth:`~nickel_focus.gui.views.focus_control_panel.FocusControlPanel.set_running`/
         :meth:`~nickel_focus.gui.views.focus_control_panel.FocusControlPanel.set_stopping`
         for how the buttons' enabled states are actually managed once the
-        panel is in use.
+        panel is in use.  "Acquire" is refused while any of ``boxes`` (the
+        tab's entry boxes) holds an edit that hasn't been accepted (see
+        :meth:`_if_accepted`).
+
+        Parameters
+        ----------
+        boxes : :obj:`tuple`
+            The tab's entry boxes.
 
         Returns
         -------
@@ -739,7 +1017,9 @@ class FocusControlPanel(QtWidgets.QWidget):
         # calls `.emit()` itself -- is a common Qt shorthand: `.emit` is
         # itself just a callable, so anything that can be a slot
         # (including it) can be connected directly.
-        acquire_button.clicked.connect(self.startRequested.emit)
+        acquire_button.clicked.connect(
+            self._if_accepted(lambda: boxes, self.startRequested.emit)
+        )
         clear_button = self._build_clear_button()
         interrupt_button = QtWidgets.QPushButton('Interrupt')
         interrupt_button.setEnabled(False)
@@ -767,15 +1047,15 @@ class FocusControlPanel(QtWidgets.QWidget):
         # the width cost.
         self.slew_current_ra_label = QtWidgets.QLabel('—')
         self.slew_current_dec_label = QtWidgets.QLabel('—')
-        self.slew_target_name_edit = QtWidgets.QLineEdit()
-        self.slew_target_ra_edit = QtWidgets.QLineEdit()
-        self.slew_target_dec_edit = QtWidgets.QLineEdit()
+        self.slew_target_name_edit = AcceptedLineEdit('', 'Name')
+        self.slew_target_ra_edit = AcceptedLineEdit('', 'RA', check=_check_ra)
+        self.slew_target_dec_edit = AcceptedLineEdit('', 'Dec', check=_check_dec)
         # The name is filled in by "Find nearest ..." and can be edited.
-        # Typing coordinates (textEdited fires only for the user's own
-        # edits) means the target is no longer the one named, so the name
-        # is cleared.
+        # Accepting typed coordinates (valueCommitted fires only for the
+        # user's own edits) means the target is no longer the one named, so
+        # the name is cleared.
         for edit in (self.slew_target_ra_edit, self.slew_target_dec_edit):
-            edit.textEdited.connect(self.slew_target_name_edit.clear)
+            edit.valueCommitted.connect(lambda text: self.slew_target_name_edit.setText(''))
         # Wide enough for a full sexagesimal value (e.g. '+00:00:00.0')
         # to show without scrolling -- a bare default QLineEdit is only
         # wide enough for a few characters. `sizeHint()` on a QLineEdit
@@ -801,11 +1081,11 @@ class FocusControlPanel(QtWidgets.QWidget):
             [('Dec:', self.slew_target_dec_edit)],
         )
         self.slew_move_button = QtWidgets.QPushButton('Move to Target')
-        self.slew_move_button.clicked.connect(
-            lambda: self.moveToTargetRequested.emit(
-                self.slew_target_ra_edit.text(), self.slew_target_dec_edit.text()
-            )
-        )
+        self.slew_move_button.clicked.connect(self._if_accepted(
+            lambda: (self.slew_target_name_edit, self.slew_target_ra_edit,
+                     self.slew_target_dec_edit),
+            lambda: self.moveToTargetRequested.emit(*self.get_target_coordinates()),
+        ))
 
         position_layout = QtWidgets.QVBoxLayout()
         _add_centered_label(position_layout, 'Current coordinates')
@@ -826,25 +1106,26 @@ class FocusControlPanel(QtWidgets.QWidget):
         position_group.setLayout(position_layout)
         _tighten_margins(position_group)
 
-        self.slew_file_edit = QtWidgets.QLineEdit('')
+        self.slew_file_edit = AcceptedLineEdit('', 'Starlist', check=_check_file)
         self.slew_browse_button = QtWidgets.QPushButton('Browse…')
         self.slew_browse_button.clicked.connect(self._on_slew_browse_clicked)
         file_row = QtWidgets.QHBoxLayout()
         file_row.addWidget(self.slew_file_edit, 1)
         file_row.addWidget(self.slew_browse_button)
 
-        self.slew_search_edit = QtWidgets.QLineEdit('')
+        self.slew_search_edit = AcceptedLineEdit('', 'Target pattern')
 
         # Short button labels ("Object"/"Pointing */"Focusing *", the
         # asterisk standing in for "star") so the three fit in one row
         # instead of stacking -- the "Find nearest ..." label above
         # supplies the words those labels leave out.
         self.slew_find_object_button = QtWidgets.QPushButton('Object')
-        self.slew_find_object_button.clicked.connect(
+        self.slew_find_object_button.clicked.connect(self._if_accepted(
+            lambda: (self.slew_file_edit, self.slew_search_edit),
             lambda: self.findNearestObjectRequested.emit(
-                self.slew_file_edit.text(), self.slew_search_edit.text()
-            )
-        )
+                self.slew_file_edit.committed_value(), self.slew_search_edit.committed_value()
+            ),
+        ))
         self.slew_find_pointing_button = QtWidgets.QPushButton('Pointing *')
         self.slew_find_pointing_button.clicked.connect(self.findNearestPointingRequested.emit)
         self.slew_find_focus_button = QtWidgets.QPushButton('Focusing *')
@@ -897,7 +1178,7 @@ class FocusControlPanel(QtWidgets.QWidget):
         those, each row spanning the full tab width rather than belonging to
         either one.
         """
-        self.single_focus_spin = _int_spin(165, 500, 340)
+        self.single_focus_spin = AcceptedSpinBox(165, 500, 340, 'Set focus to')
         (
             exposure_rows, self.single_exptime_spin, self.single_speed_choice,
             self.single_binning_choice
@@ -925,9 +1206,12 @@ class FocusControlPanel(QtWidgets.QWidget):
         ]
 
         self.single_acquire_button = QtWidgets.QPushButton('Acquire')
-        self.single_acquire_button.clicked.connect(
-            lambda: self.takeSingleExposureRequested.emit(self.single_focus_spin.value())
-        )
+        self.single_acquire_button.clicked.connect(self._if_accepted(
+            lambda: (self.single_exptime_spin, self.single_focus_spin),
+            lambda: self.takeSingleExposureRequested.emit(
+                self.single_focus_spin.committed_value()
+            ),
+        ))
         self.single_clear_button = self._build_clear_button()
 
         # Disabled until set_mark_centered_available says otherwise.
@@ -957,9 +1241,9 @@ class FocusControlPanel(QtWidgets.QWidget):
         start focus/step size/number of steps -- with Acquire/Clear below
         both, and Interrupt below those, spanning the full tab width.
         """
-        self.grid_start_spin = _int_spin(165, 500, 340)
-        self.grid_step_spin = _int_spin(1, 100, 5)
-        self.grid_nstep_spin = _int_spin(3, 100, 5)
+        self.grid_start_spin = AcceptedSpinBox(165, 500, 340, 'Start focus')
+        self.grid_step_spin = AcceptedSpinBox(1, 100, 5, 'Step size')
+        self.grid_nstep_spin = AcceptedSpinBox(3, 100, 5, 'Number of steps')
         (
             exposure_rows, self.grid_exptime_spin, self.grid_speed_choice,
             self.grid_binning_choice
@@ -972,7 +1256,10 @@ class FocusControlPanel(QtWidgets.QWidget):
         (
             button_rows, self.grid_acquire_button, self.grid_clear_button,
             self.grid_interrupt_button
-        ) = self._build_acquire_clear_rows()
+        ) = self._build_acquire_clear_rows((
+            self.grid_exptime_spin, self.grid_start_spin, self.grid_step_spin,
+            self.grid_nstep_spin,
+        ))
 
         columns = QtWidgets.QHBoxLayout()
         columns.addWidget(_group_box(exposure_rows), 1)
@@ -991,9 +1278,9 @@ class FocusControlPanel(QtWidgets.QWidget):
         start focus/step size/max steps -- with Acquire/Clear below both, and
         Interrupt below those, spanning the full tab width.
         """
-        self.auto_start_spin = _int_spin(165, 500, 340)
-        self.auto_step_spin = _int_spin(1, 100, 5)
-        self.auto_maxsteps_spin = _int_spin(2, 100, 12)
+        self.auto_start_spin = AcceptedSpinBox(165, 500, 340, 'Start focus')
+        self.auto_step_spin = AcceptedSpinBox(1, 100, 5, 'Step size')
+        self.auto_maxsteps_spin = AcceptedSpinBox(2, 100, 12, 'Max steps')
         (
             exposure_rows, self.auto_exptime_spin, self.auto_speed_choice,
             self.auto_binning_choice
@@ -1006,7 +1293,10 @@ class FocusControlPanel(QtWidgets.QWidget):
         (
             button_rows, self.auto_acquire_button, self.auto_clear_button,
             self.auto_interrupt_button
-        ) = self._build_acquire_clear_rows()
+        ) = self._build_acquire_clear_rows((
+            self.auto_exptime_spin, self.auto_start_spin, self.auto_step_spin,
+            self.auto_maxsteps_spin,
+        ))
 
         columns = QtWidgets.QHBoxLayout()
         columns.addWidget(_group_box(exposure_rows), 1)
@@ -1031,21 +1321,21 @@ class FocusControlPanel(QtWidgets.QWidget):
         depends on the focus source; see
         :meth:`~nickel_focus.gui.views.focus_control_panel.FocusControlPanel._update_replay_fields`.
         """
-        self.replay_datadir_edit = QtWidgets.QLineEdit('.')
+        self.replay_datadir_edit = AcceptedLineEdit('.', 'Data directory', check=_check_directory)
         self.replay_browse_button = QtWidgets.QPushButton('Browse…')
         self.replay_browse_button.clicked.connect(self._on_browse_clicked)
-        self.replay_prefix_edit = QtWidgets.QLineEdit('n')
-        self.replay_suffix_edit = QtWidgets.QLineEdit('.fits')
-        self.replay_obsnum_spin = _int_spin(0, 999999, 0)
-        self.replay_obsnum_end_spin = _int_spin(0, 999999, 4)
+        self.replay_prefix_edit = AcceptedLineEdit('n', 'Prefix')
+        self.replay_suffix_edit = AcceptedLineEdit('.fits', 'Suffix')
+        self.replay_obsnum_spin = AcceptedSpinBox(0, 999999, 0, 'Obsnum Start')
+        self.replay_obsnum_end_spin = AcceptedSpinBox(0, 999999, 4, 'End')
         self.replay_obsnum_end_label = QtWidgets.QLabel('End:')
         self.replay_focus_source_choice = RadioChoice(
             [self.REPLAY_FOCUS_OBJECT, self.REPLAY_FOCUS_ENTRY]
         )
         self.replay_focus_source_choice.chosen.connect(self._update_replay_fields)
-        self.replay_start_spin = _int_spin(165, 500, 340)
-        self.replay_step_spin = _int_spin(1, 100, 5)
-        self.replay_nstep_spin = _int_spin(3, 100, 5)
+        self.replay_start_spin = AcceptedSpinBox(165, 500, 340, 'Start focus')
+        self.replay_step_spin = AcceptedSpinBox(1, 100, 5, 'Step size')
+        self.replay_nstep_spin = AcceptedSpinBox(3, 100, 5, 'Number of steps')
 
         datadir_row = QtWidgets.QHBoxLayout()
         datadir_row.addWidget(self.replay_datadir_edit, 1)
@@ -1079,7 +1369,9 @@ class FocusControlPanel(QtWidgets.QWidget):
         self._replay_focus_group = _group_box(focus_rows)
 
         self.replay_load_button = QtWidgets.QPushButton('Load')
-        self.replay_load_button.clicked.connect(self.startRequested.emit)
+        self.replay_load_button.clicked.connect(
+            self._if_accepted(self._replay_boxes, self.startRequested.emit)
+        )
         self.replay_clear_button = self._build_clear_button()
 
         columns = QtWidgets.QHBoxLayout()
@@ -1136,8 +1428,13 @@ class FocusControlPanel(QtWidgets.QWidget):
             "camera's current settings, including changes made from other "
             'programs, and are the same on all three tabs. Choosing a speed '
             'or binning changes the camera immediately; a new exposure time '
-            'turns light red until you press Enter, which sends it to the '
-            'camera.<br><br>'
+            'is sent to the camera when you press Enter.<br><br>'
+            '<b>Entry boxes</b> (every tab) — an edit turns the box light '
+            'red until you press Enter to accept it (or Esc to undo it). '
+            'Accepting a value only sets it for the next command; nothing '
+            'moves (only the exposure time goes to the camera at once). A '
+            'button that would use a light-red box does nothing and says so '
+            'in the Log, and Enter never clicks a button.<br><br>'
             '<b>Grid</b> — step through an evenly spaced focus grid.<br>'
             '<b>Auto</b> — adaptively search for the best focus.<br>'
             '<b>Replay</b> — reprocess an existing set of exposures from disk, '
@@ -1265,28 +1562,28 @@ class FocusControlPanel(QtWidgets.QWidget):
         tab = self.tabs.currentWidget()
         if tab is self.grid_tab:
             return {
-                'start': self.grid_start_spin.value(),
-                'step': self.grid_step_spin.value(),
-                'nstep': self.grid_nstep_spin.value(),
+                'start': self.grid_start_spin.committed_value(),
+                'step': self.grid_step_spin.committed_value(),
+                'nstep': self.grid_nstep_spin.committed_value(),
             }
         if tab is self.auto_tab:
             return {
-                'start': self.auto_start_spin.value(),
-                'step': self.auto_step_spin.value(),
-                'maxsteps': self.auto_maxsteps_spin.value(),
+                'start': self.auto_start_spin.committed_value(),
+                'step': self.auto_step_spin.committed_value(),
+                'maxsteps': self.auto_maxsteps_spin.committed_value(),
             }
         if tab is self.replay_tab:
             source = self.replay_focus_source_choice.current()
             return {
-                'datadir': Path(self.replay_datadir_edit.text()),
-                'prefix': self.replay_prefix_edit.text(),
-                'suffix': self.replay_suffix_edit.text(),
+                'datadir': Path(self.replay_datadir_edit.committed_value()),
+                'prefix': self.replay_prefix_edit.committed_value(),
+                'suffix': self.replay_suffix_edit.committed_value(),
                 'focus_source': 'object' if source == self.REPLAY_FOCUS_OBJECT else 'entry',
-                'obsnum': self.replay_obsnum_spin.value(),
-                'obsnum_end': self.replay_obsnum_end_spin.value(),
-                'start': self.replay_start_spin.value(),
-                'step': self.replay_step_spin.value(),
-                'nstep': self.replay_nstep_spin.value(),
+                'obsnum': self.replay_obsnum_spin.committed_value(),
+                'obsnum_end': self.replay_obsnum_end_spin.committed_value(),
+                'start': self.replay_start_spin.committed_value(),
+                'step': self.replay_step_spin.committed_value(),
+                'nstep': self.replay_nstep_spin.committed_value(),
             }
         return {}
 
@@ -1544,16 +1841,19 @@ class FocusControlPanel(QtWidgets.QWidget):
 
     def get_target_name(self):
         """
-        The Slew tab's target name (filled in by "Find nearest ...", possibly
-        edited, and cleared when the target coordinates are typed in), or None
-        if it's empty.
+        The Slew tab's accepted target name (filled in by "Find nearest ...",
+        possibly edited, and cleared when typed target coordinates are
+        accepted), or None if it's empty.
         """
-        name = self.slew_target_name_edit.text().strip()
+        name = self.slew_target_name_edit.committed_value().strip()
         return name or None
 
     def get_target_coordinates(self):
-        """The Slew tab's target ``(ra_text, dec_text)``, as entered."""
-        return self.slew_target_ra_edit.text(), self.slew_target_dec_edit.text()
+        """The Slew tab's target ``(ra_text, dec_text)``, as accepted (see :class:`_AcceptedEdit`)."""
+        return (
+            self.slew_target_ra_edit.committed_value(),
+            self.slew_target_dec_edit.committed_value(),
+        )
 
     def set_single_focus(self, focus_value):
         """

@@ -627,20 +627,25 @@ def test_target_name_can_be_edited(qapp):
     panel = FocusControlPanel()
     panel.show_nearest_target('00:30:07.29', '+29:45:06.20', 'Pointing00')
 
-    type_text(panel.slew_target_name_edit, 'My star')
+    type_and_enter(panel.slew_target_name_edit, 'My star')
 
     assert panel.get_target_name() == 'My star', 'the user should be able to edit the name'
 
 
-def test_target_name_is_cleared_for_typed_coordinates(qapp):
+def test_target_name_is_cleared_for_accepted_coordinates(qapp):
     panel = FocusControlPanel()
     assert panel.get_target_name() is None, 'with no target found, there is no name'
 
     panel.show_nearest_target('00:30:07.29', '+29:45:06.20', 'Pointing00')
     type_text(panel.slew_target_dec_edit, '+30:00:00')
+    assert panel.get_target_name() == 'Pointing00', \
+        'typing coordinates, before accepting them, should keep the name'
+    press(panel.slew_target_dec_edit, QtCore.Qt.Key.Key_Escape)
+    assert panel.get_target_name() == 'Pointing00', 'undoing the edit should keep the name'
 
+    type_and_enter(panel.slew_target_dec_edit, '+30:00:00')
     assert panel.get_target_name() is None, \
-        'typing coordinates should clear the name: the target is no longer the one named'
+        'accepting typed coordinates should clear the name: the target is no longer the one named'
 
 
 def test_finding_a_target_again_restores_a_name(qapp):
@@ -1079,3 +1084,182 @@ def test_sequence_progress_on_each_start_button(qapp):
     assert [b.text() for b in (panel.grid_acquire_button, panel.auto_acquire_button,
                                panel.replay_load_button)] == ['Acquire', 'Acquire', 'Load'], \
         'resetting should restore the buttons\' labels'
+
+
+# -- every entry box: accept with Enter, undo with Esc --------------------------------
+
+def _edit_text(box, tmp_path):
+    """A valid edit for ``box``."""
+    if isinstance(box, QtWidgets.QAbstractSpinBox):
+        return str(int(box.minimum()) + 1)
+    return {
+        'RA': '01:02:03', 'Dec': '-10:20:30', 'Starlist': str(tmp_path / 'stars.txt'),
+        'Data directory': str(tmp_path),
+    }.get(box.field_name, 'edited')
+
+
+def _request_signals(panel):
+    return [
+        panel.startRequested, panel.stopRequested, panel.takeSingleExposureRequested,
+        panel.moveToTargetRequested, panel.findNearestObjectRequested,
+        panel.findNearestPointingRequested, panel.findNearestFocusRequested,
+        panel.useCurrentFocusRequested, panel.applyPointingOffsetRequested,
+        panel.markCenteredRequested, panel.clearRequested,
+    ]
+
+
+def test_every_entry_box_accepts_with_enter_and_undoes_with_esc(qapp, tmp_path):
+    (tmp_path / 'stars.txt').write_text('')
+    panel = FocusControlPanel()
+    boxes = panel.entry_boxes()
+    assert len(boxes) == 23, 'every entry box on every tab should accept edits with Enter'
+    entries = [w for w in panel.findChildren(QtWidgets.QAbstractSpinBox)] + [
+        w for w in panel.findChildren(QtWidgets.QLineEdit)
+        if not isinstance(w.parentWidget(), QtWidgets.QAbstractSpinBox)
+    ]
+    assert set(entries) == set(boxes), 'no entry box should take edits without Enter'
+
+    grid = (panel.replay_start_spin, panel.replay_step_spin, panel.replay_nstep_spin)
+    for box in boxes:
+        # A Replay box is only enabled with the focus source it applies to.
+        panel.replay_focus_source_choice.set_current(
+            panel.REPLAY_FOCUS_ENTRY if box in grid else panel.REPLAY_FOCUS_OBJECT
+        )
+        panel._update_replay_fields()
+        assert box.isEnabled(), f'setup: "{box.field_name}" should be enabled'
+        before = box.committed_value()
+        text = _edit_text(box, tmp_path)
+        type_text(box, text)
+        assert _pending(box), f'an edit to "{box.field_name}" should be light red'
+        assert box.committed_value() == before, \
+            f'an edit to "{box.field_name}" should not be used before Enter'
+
+        press(box, QtCore.Qt.Key.Key_Escape)
+        assert not _pending(box) and box.committed_value() == before, \
+            f'Esc should undo the edit to "{box.field_name}"'
+        assert str(box._shown()) == str(before), \
+            f'Esc should show the accepted value of "{box.field_name}" again'
+
+        type_and_enter(box, text)
+        assert not _pending(box), f'Enter should accept the edit to "{box.field_name}"'
+        expected = float(text) if isinstance(box, QtWidgets.QAbstractSpinBox) else text
+        assert box.committed_value() == expected, \
+            f'Enter should make the edit to "{box.field_name}" the accepted value'
+
+
+def test_values_set_by_the_program_are_accepted(qapp):
+    panel = FocusControlPanel()
+    type_text(panel.single_focus_spin, '360')
+
+    panel.set_single_focus(352.4)
+    panel.show_nearest_target('00:30:07.29', '+29:45:06.20', 'Pointing00')
+
+    assert not _pending(panel.single_focus_spin) \
+        and panel.single_focus_spin.committed_value() == 352, \
+        'a value set by the program should replace a pending edit and be accepted'
+    assert panel.get_target_coordinates() == ('00:30:07.29', '+29:45:06.20'), \
+        'a found target should be accepted as it is filled in'
+
+
+def test_enter_never_runs_a_command(qapp, tmp_path):
+    (tmp_path / 'stars.txt').write_text('')
+    panel = FocusControlPanel()
+    panel.show()
+    requests = []
+    for signal in _request_signals(panel):
+        signal.connect(lambda *args, signal=signal: requests.append(signal))
+
+    for box in panel.entry_boxes():
+        press(box, QtCore.Qt.Key.Key_Return)   # nothing to accept
+        type_and_enter(box, _edit_text(box, tmp_path))
+    for button in panel.findChildren(QtWidgets.QPushButton):
+        assert not button.autoDefault() and not button.isDefault(), \
+            f'"{button.text()}" should not be clicked by Enter'
+        press(button, QtCore.Qt.Key.Key_Return)
+        press(button, QtCore.Qt.Key.Key_Enter)
+
+    assert requests == [], 'Enter should only accept edits, never request an action'
+    panel.close()
+
+
+@pytest.mark.parametrize('box, button, signal, name', [
+    ('single_focus_spin', 'single_acquire_button', 'takeSingleExposureRequested',
+     'Set focus to'),
+    ('single_exptime_spin', 'single_acquire_button', 'takeSingleExposureRequested',
+     'Exposure time'),
+    ('grid_nstep_spin', 'grid_acquire_button', 'startRequested', 'Number of steps'),
+    ('auto_exptime_spin', 'auto_acquire_button', 'startRequested', 'Exposure time'),
+    ('replay_obsnum_end_spin', 'replay_load_button', 'startRequested', 'End'),
+    ('slew_target_ra_edit', 'slew_move_button', 'moveToTargetRequested', 'RA'),
+    ('slew_search_edit', 'slew_find_object_button', 'findNearestObjectRequested',
+     'Target pattern'),
+])
+def test_a_pending_edit_refuses_the_button(qapp, box, button, signal, name):
+    panel = FocusControlPanel()
+    requests, messages = [], []
+    getattr(panel, signal).connect(lambda *args: requests.append(args))
+    panel.inputNotAccepted.connect(messages.append)
+
+    type_text(getattr(panel, box), '7')
+    getattr(panel, button).click()
+
+    assert requests == [], 'a button should not run while a box it uses has a pending edit'
+    assert messages == [
+        f'"{name}" has an edit that hasn\'t been accepted: press Enter to accept, or Esc to '
+        'undo.'
+    ], 'the refusal should name the box and say how to resolve it'
+
+    press(getattr(panel, box), QtCore.Qt.Key.Key_Escape)
+    getattr(panel, button).click()
+    assert len(requests) == 1, 'once the edit is undone, the button should work'
+
+
+def test_only_the_replay_boxes_in_use_refuse_load(qapp):
+    panel = FocusControlPanel()
+    panel.tabs.setCurrentWidget(panel.replay_tab)
+    starts = []
+    panel.startRequested.connect(lambda: starts.append(True))
+    type_text(panel.replay_start_spin, '300')  # a grid box, not used with File OBJECT
+
+    panel.replay_load_button.click()
+
+    assert starts == [True], 'a pending edit in a box that does not apply should not refuse Load'
+
+
+@pytest.mark.parametrize('box, text, reason', [
+    ('slew_target_ra_edit', 'abc', 'RA "abc" is not valid'),
+    ('slew_target_ra_edit', '25:00:00', 'RA "25:00:00" is not valid'),
+    ('slew_target_ra_edit', '-01:00:00', 'RA "-01:00:00" is out of range'),
+    ('slew_target_dec_edit', '+95:00:00', 'Dec "+95:00:00" is out of range'),
+    ('slew_file_edit', '/no/such/starlist.txt', 'No file "/no/such/starlist.txt"'),
+    ('replay_datadir_edit', '/no/such/dir', 'No directory "/no/such/dir"'),
+])
+def test_an_unacceptable_value_stays_pending(qapp, box, text, reason):
+    panel = FocusControlPanel()
+    widget = getattr(panel, box)
+    before = widget.committed_value()
+    messages = []
+    panel.inputNotAccepted.connect(messages.append)
+
+    type_and_enter(widget, text)
+
+    assert _pending(widget), 'an unacceptable value should stay light red'
+    assert widget.committed_value() == before, 'an unacceptable value should not be accepted'
+    assert len(messages) == 1 and messages[0].startswith(reason), \
+        'the reason should be reported'
+
+
+def test_acceptable_coordinates_and_paths(qapp, tmp_path):
+    starlist = tmp_path / 'stars.txt'
+    starlist.write_text('')
+    panel = FocusControlPanel()
+
+    for box, text in (('slew_target_ra_edit', '23:59:59.9'), ('slew_target_dec_edit', '-90:00:00'),
+                      ('slew_file_edit', str(starlist)), ('replay_datadir_edit', str(tmp_path))):
+        type_and_enter(getattr(panel, box), text)
+        assert getattr(panel, box).committed_value() == text, f'{text!r} should be accepted'
+
+    panel.slew_target_ra_edit.selectAll()
+    press(panel.slew_target_ra_edit, QtCore.Qt.Key.Key_Backspace)
+    press(panel.slew_target_ra_edit, QtCore.Qt.Key.Key_Return)
+    assert panel.slew_target_ra_edit.committed_value() == '', 'an emptied RA should be accepted'

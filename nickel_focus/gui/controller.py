@@ -249,6 +249,7 @@ class Controller(QtCore.QObject):
         window.control_panel.exposureSettingEdited.connect(self._on_exposure_setting_edited)
         window.control_panel.useCurrentFocusRequested.connect(self.use_current_focus)
         window.control_panel.clearRequested.connect(self.clear)
+        window.control_panel.inputNotAccepted.connect(log.warning)
         window.image_panel.displayedResultChanged.connect(self._update_single_fwhm)
 
         # The status indicators and current position follow the keywords'
