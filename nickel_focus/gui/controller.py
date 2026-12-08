@@ -69,12 +69,27 @@ class Controller(QtCore.QObject):
     (:meth:`~nickel_focus.gui.controller.Controller.mark_centered`, via
     :class:`~nickel_focus.gui.model.mark_centered_worker.MarkCenteredWorker`).
 
+    The exposures on display are one dataset,
+    :attr:`~nickel_focus.gui.controller.Controller.focus_sequence`, with one
+    :class:`~nickel_focus.selection.StarSelection` plotted and fit on the
+    focus curve.  A sequence (Grid, Auto, or Replay) starts a new one.  A
+    single exposure joins it, or with nothing loaded starts one of its own
+    (:class:`~nickel_focus.focus.ManualFocusSequence`), so repeated single
+    exposures make a focus sequence; it starts a new one instead after a
+    Replay, if the binnings differ, or once a move to a target or a pointing
+    offset has queued a clear (see
+    :meth:`~nickel_focus.gui.controller.Controller._queue_clear`).  The
+    "Clear" buttons clear it at once (see
+    :meth:`~nickel_focus.gui.controller.Controller.clear_data`).  The Single
+    tab's FWHM readout describes the displayed exposure.
+
     A pointing offset is measured by pressing 'p' over a star on the image
     panel (see
     :meth:`~nickel_focus.gui.controller.Controller._on_pointing_star_selected`):
     the star should be at the image center.  It stays pending -- drawn on the
     image and shown on the Slew tab's offset button -- until it's applied, or
-    replaced by a new one, or until a slew or new sequence clears it.  An
+    replaced by a new one, or until a slew, new sequence, or clear discards
+    it.  An
     applied offset isn't marked centered automatically: the Single tab's "Mark
     centered" button does that, and it is enabled only after an offset has
     been applied here and while the relative offset totals
@@ -155,7 +170,11 @@ class Controller(QtCore.QObject):
         self._log_handler.record_logged.connect(window.control_panel.append_log_line)
         log.addHandler(self._log_handler)
 
-        self.focus_sequence = None  # the current focus.FocusSequence, or None
+        # The current dataset: the focus.FocusSequence whose exposures are
+        # on display -- a sequence run here, a Replay, or single exposures
+        # (focus.ManualFocusSequence) -- with single exposures added to it,
+        # or None.
+        self.focus_sequence = None
         self.focus_worker = None    # the FocusWorker currently running, or None
         self.method = 'brightest'   # the photometry method currently in effect
         self.slew_worker = None     # the SlewWorker currently running, or None
@@ -167,20 +186,19 @@ class Controller(QtCore.QObject):
         self._offset_applied = False
         self.pointing_offset = None  # the pending pointing.PointingOffset, or None
 
-        # The throwaway `focus.FocusSequence` used only to take/reanalyze
-        # a standalone Single-tab exposure (its hardware handles, not its
-        # bookkeeping, matter -- see `take_single_exposure`). Seeded with
-        # that one exposure's data so `reanalyze()` (via interactive
-        # source selection) can run against it even though no real
-        # sequence is loaded.
-        self._standalone_focus_sequence = None
+        # The throwaway `focus.FocusSequence` that takes a Single-tab
+        # exposure: only its hardware handles matter (see
+        # `take_single_exposure`); the result joins `focus_sequence`.
+        self._single_sequence = None
 
-        # The selected stars (see _on_star_added/_on_star_removed): for the
-        # loaded sequence, plotted and fit on the focus curve; and for the
-        # latest Single exposure, whose mean FWHM the Single tab shows.  None
-        # when there's no such data.
+        # The dataset's selected stars (see _on_star_added/_on_star_removed),
+        # plotted and fit on the focus curve; None with no dataset.
         self._selection = None
-        self._single_selection = None
+
+        # Why the dataset is to be cleared when the next image arrives (after
+        # a move to a target or a pointing offset; see _queue_clear), or
+        # None if it isn't.
+        self._clear_pending = None
 
         # The telescope and camera services, shared by the status
         # indicators, the Slew tab, and every sequence or single exposure.
@@ -227,6 +245,8 @@ class Controller(QtCore.QObject):
         window.status_bar.quitRequested.connect(self.quit)
         window.control_panel.exposureSettingEdited.connect(self._on_exposure_setting_edited)
         window.control_panel.useCurrentFocusRequested.connect(self.use_current_focus)
+        window.control_panel.clearRequested.connect(self.clear)
+        window.image_panel.displayedResultChanged.connect(self._update_single_fwhm)
 
         # The status indicators and current position follow the keywords'
         # broadcasts. ktl delivers each new value on its own callback
@@ -295,13 +315,9 @@ class Controller(QtCore.QObject):
             return
 
         self._name_object(focus_sequence)
+        self.clear_data('a new sequence')
         self.focus_sequence = focus_sequence
-        self._standalone_focus_sequence = None
         self._selection = StarSelection()
-        self._single_selection = None
-        self._clear_pointing_offset()
-        self.window.image_panel.reset()
-        self.window.curve_panel.reset()
 
         exp_kwargs = (
             None if focus_sequence_type == 'archive'
@@ -333,54 +349,92 @@ class Controller(QtCore.QObject):
 
     def reanalyze(self):
         """
-        Re-run photometry on the already-collected exposures of whatever is
-        currently loaded: the active
-        :attr:`~nickel_focus.gui.controller.Controller.focus_sequence`, or -- if
-        none is loaded -- a standalone Single-tab exposure, so a source can be
-        marked on it before any sequence exists.
+        Re-run photometry on every exposure of the dataset
+        (:attr:`~nickel_focus.gui.controller.Controller.focus_sequence`),
+        single exposures included.
         """
-        target = (
-            self.focus_sequence if self.focus_sequence is not None
-            else self._standalone_focus_sequence
-        )
-        if (
-            self._busy() or target is None or not target.exposures
-        ):
+        target = self.focus_sequence
+        if self._busy() or target is None or not target.exposures:
             return
         # Start again from the first star (the marked one), rebuilt as each
         # remeasured result arrives; any added or removed stars are dropped.
         # The curve is cleared at once rather than showing a mix of old and
         # new measurements while the reanalysis runs.
-        if target is self.focus_sequence:
-            self._selection = StarSelection()
-            self.window.curve_panel.reset()
-        else:
-            self._single_selection = StarSelection()
+        self._selection = StarSelection()
+        self.window.curve_panel.reset()
         self._start_focus_worker(target, mode='reanalyze')
 
     def take_single_exposure(self, focus_value):
         """
-        Take one exposure at ``focus_value`` with no sequence bookkeeping -- the
-        Single tab's action, which doubles as "move to best focus" when
-        ``focus_value`` is left at its default (the most recent fitted best
-        focus; see
+        Take one exposure at ``focus_value`` -- the Single tab's action, which
+        doubles as "move to best focus" when ``focus_value`` is left at its
+        default (the most recent sequence's fitted best focus; see
         :meth:`~nickel_focus.gui.views.focus_control_panel.FocusControlPanel.show_best_focus`).
         Uses a throwaway :class:`~nickel_focus.focus.FocusSequence` (built on
-        the shared services) for its hardware handles, independent of any
-        loaded :attr:`~nickel_focus.gui.controller.Controller.focus_sequence`.
+        the shared services) for its hardware handles; the exposure then joins
+        the dataset (see
+        :meth:`~nickel_focus.gui.controller.Controller._on_single_exposure_finished`).
         """
         if self._busy():
             return  # hardware exclusivity: something is already running
-        standalone = focus.FocusSequence(poco=self.poco, cam=self.cam)
-        if standalone._focus is None or standalone._exposure is None:
+        single = focus.FocusSequence(poco=self.poco, cam=self.cam)
+        if single._focus is None or single._exposure is None:
             self._fail('Could not take single exposure: no ktl connection is available.')
             return
-        self._name_object(standalone)
-        self._standalone_focus_sequence = standalone
+        self._name_object(single)
+        self._single_sequence = single
         exp_kwargs = self.window.control_panel.get_exposure_config()
         self._start_focus_worker(
-            standalone, mode='single', exp_kwargs=exp_kwargs, focus_value=focus_value
+            single, mode='single', exp_kwargs=exp_kwargs, focus_value=focus_value
         )
+
+    def clear(self):
+        """
+        Clear the images and measurements -- the Single/Grid/Auto/Replay tabs'
+        "Clear" button; see
+        :meth:`~nickel_focus.gui.controller.Controller.clear_data`.  Does
+        nothing while anything is running.
+        """
+        if self._busy():
+            return
+        self.clear_data('Clear pressed')
+
+    def clear_data(self, reason):
+        """
+        Drop the dataset: its images (the image panel), measurements and fit
+        (the focus curve), the pending pointing offset, and the Single tab's
+        FWHM readout; and forget any queued clear.  The marked source (see
+        :meth:`~nickel_focus.gui.controller.Controller.set_method`) and the
+        Single tab's focus value are kept.
+
+        Parameters
+        ----------
+        reason : :obj:`str`
+            Why, for the Log (e.g. ``'Clear pressed'``).
+        """
+        had_data = self.focus_sequence is not None and bool(self.focus_sequence.exposures)
+        self.focus_sequence = None
+        self._selection = None
+        self._clear_pending = None
+        self._clear_pointing_offset()
+        self.window.image_panel.reset()
+        self.window.curve_panel.reset()
+        self.window.control_panel.set_single_fwhm(None, None)
+        if had_data:
+            log.info(f'Cleared the images and measurements ({reason}).')
+
+    def _queue_clear(self, reason):
+        """
+        Have the dataset cleared when the next image arrives (see
+        :meth:`~nickel_focus.gui.controller.Controller.clear_data`): the
+        telescope is moving, so the images shown no longer describe where it
+        points, but they stay until then.
+        """
+        if self.focus_sequence is not None and self.focus_sequence.exposures \
+                and not self._clear_pending:
+            log.info(f'The images and measurements will be cleared when the next image is '
+                     f'taken ({reason}).')
+        self._clear_pending = f'the telescope has moved ({reason})'
 
     def stop(self):
         """
@@ -436,7 +490,10 @@ class Controller(QtCore.QObject):
 
         Starting a slew clears any marked source (see
         :meth:`~nickel_focus.gui.controller.Controller.set_method`): the new
-        field's stars are unrelated to the old pixel position.
+        field's stars are unrelated to the old pixel position.  It also queues
+        the images and measurements to be cleared when the next image arrives
+        (see :meth:`~nickel_focus.gui.controller.Controller._queue_clear`),
+        whether or not the move succeeds.
         """
         if self._busy():
             return  # hardware exclusivity: something is already running
@@ -451,6 +508,7 @@ class Controller(QtCore.QObject):
 
         self._clear_marked_source()
         self._clear_pointing_offset()
+        self._queue_clear('Move to Target')
         # A new target clears any relative offset, so there's nothing to mark.
         self._offset_applied = False
         self._update_mark_centered()
@@ -471,6 +529,10 @@ class Controller(QtCore.QObject):
         (:class:`~nickel_focus.gui.model.pointing_offset_worker.PointingOffsetWorker`),
         then clear it, whether or not it succeeded (see
         :meth:`~nickel_focus.slew.NickelTelescopePointing.apply_offset`).
+        The images and measurements are queued to be cleared when the next
+        image arrives (see
+        :meth:`~nickel_focus.gui.controller.Controller._queue_clear`), also
+        whether or not it succeeded.
         """
         if self._busy() or self.pointing_offset is None:
             return
@@ -478,6 +540,7 @@ class Controller(QtCore.QObject):
             self._fail('Could not apply the pointing offset: no ktl connection is available.')
             return
         offset = self.pointing_offset
+        self._queue_clear('pointing offset')
         self.offset_worker = PointingOffsetWorker(self.telescope, offset.east, offset.north)
         self.offset_worker.offsetFinished.connect(self._on_offset_finished)
         self.offset_worker.offsetFailed.connect(self._fail)
@@ -718,16 +781,9 @@ class Controller(QtCore.QObject):
         image/curve panels, and log the step.
         """
         is_reanalyze = self.focus_worker is not None and self.focus_worker.mode == 'reanalyze'
-        reanalyzing_standalone = (
-            is_reanalyze and self._standalone_focus_sequence is not None
-            and self.focus_worker.focus_sequence is self._standalone_focus_sequence
-        )
-        if reanalyzing_standalone:
-            self._single_selection.append(result)
-        else:
-            if self._selection is None:
-                self._selection = StarSelection()
-            self._selection.append(result)
+        if self._selection is None:
+            self._selection = StarSelection()
+        self._selection.append(result)
         # The boxes first, so that showing the exposure draws them.
         self._show_selection()
         if is_reanalyze:
@@ -735,7 +791,14 @@ class Controller(QtCore.QObject):
         else:
             self.window.image_panel.add_result(result)
 
-        total = self.focus_sequence.expected_steps if self.focus_sequence is not None else None
+        seq = self.focus_sequence
+        if seq is None:
+            total = None
+        elif is_reanalyze:
+            # Every exposure, single exposures added to the sequence included.
+            total = len(seq.exposures)
+        else:
+            total = seq.expected_steps
         step_text = f'Step {result.index + 1}'
         if total:
             step_text += f'/{total}'
@@ -753,7 +816,9 @@ class Controller(QtCore.QObject):
         """
         Handle
         :attr:`~nickel_focus.gui.model.focus_worker.FocusWorker.focusSequenceFinished`:
-        report the fitted result.
+        report the fitted result, and make the best focus the Single tab's
+        focus value.  This is the only fit that sets it (see
+        :meth:`~nickel_focus.gui.controller.Controller._refit`).
         """
         binning = None if self.focus_sequence is None else self.focus_sequence.binning
         text = (
@@ -767,24 +832,26 @@ class Controller(QtCore.QObject):
         """
         Handle
         :attr:`~nickel_focus.gui.model.focus_worker.FocusWorker.singleExposureFinished`:
-        display the exposure, seed
-        :attr:`~nickel_focus.gui.controller.Controller._standalone_focus_sequence`'s
-        bookkeeping with it (so
-        :meth:`~nickel_focus.gui.controller.Controller.reanalyze` has something
-        to work with), show its FWHM on the Single tab, and report it.  An
-        exposure that couldn't be measured is still displayed (the reason has
-        already been logged as a warning).
+        add the exposure to the dataset -- or, if it can't join it (see
+        :meth:`~nickel_focus.gui.controller.Controller._new_dataset_reason`),
+        clear the dataset and start a new one
+        (:class:`~nickel_focus.focus.ManualFocusSequence`) with it.  Then show
+        it, whatever exposure was on display, plot it, refit, and report it.
+        Repeated single exposures thus make a focus sequence of their own.  An
+        exposure that couldn't be measured is still added and displayed (the
+        reason has already been logged as a warning), but has no point to
+        plot.
         """
-        self._single_selection = StarSelection([result])
+        reason = self._new_dataset_reason(result)
+        if reason is not None:
+            self.clear_data(reason)
+            self.focus_sequence = focus.ManualFocusSequence()
+            self._selection = StarSelection()
+        result = self.focus_sequence.add_result(result)
+        self._selection.append(result)
+        # The boxes first, so that showing the exposure draws them.
         self._show_selection()
-        self.window.image_panel.add_result(result)
-        seq = self._standalone_focus_sequence
-        seq.observed_focus.append(result.focus_value)
-        seq.exposures.append(result.exposure)
-        seq.img_quality.append(result.fwhm)
-        seq.binnings.append(result.binning)
-        seq.centroids.append(result.centroid)
-        seq.step_iter = 1
+        self.window.image_panel.add_result(result, show=True)
         if result.measured:
             text = (
                 f'Took exposure at focus {result.focus_value:.0f}: measured FWHM '
@@ -797,32 +864,69 @@ class Controller(QtCore.QObject):
                 'measured.'
             )
         log.info(text)
+        self._refit(quiet=True)
+        # Limits fixed earlier (e.g. when a sequence ended) might leave out the
+        # new point.
+        limits = self._selection.plot_limits()
+        if limits is not None:
+            self.window.curve_panel.fix_limits(*limits)
+
+    def _new_dataset_reason(self, result):
+        """
+        Why a single exposure's ``result`` can't join the dataset, so a new one
+        must be started, or None if it can.  It can't if there's no dataset,
+        a clear is queued (see
+        :meth:`~nickel_focus.gui.controller.Controller._queue_clear`), the
+        dataset is a Replay (archived and live exposures never mix), or the
+        binnings differ or either is unknown (FWHMs are fit in pixels).
+        """
+        seq = self.focus_sequence
+        if seq is None or not seq.exposures:
+            return 'a new set of single exposures'
+        if self._clear_pending:
+            return self._clear_pending
+        if isinstance(seq, focus.ArchiveFocusSequence):
+            return 'a single exposure does not join replayed exposures'
+        if result.binning is None or seq.binning != result.binning:
+            return (
+                f'this exposure\'s binning ({_binning_text(result.binning)}) differs from the '
+                f'earlier exposures\' ({_binning_text(seq.binning)})'
+            )
+        return None
 
     def _show_selection(self):
         """
-        Show the selected stars: their boxes on the image panel, the loaded
-        sequence's pooled points on the focus curve, and the latest Single
-        exposure's mean FWHM on the Single tab (a Single exposure never
-        appears on the curve).
+        Show the selected stars: their boxes on the image panel, their pooled
+        points on the focus curve, and the displayed exposure's mean FWHM on
+        the Single tab.
         """
+        sel = self._selection
         boxes = {}
-        for sel in (self._selection, self._single_selection):
-            if sel is not None:
-                boxes.update(
-                    {result.exposure: sel.stars_in(i) for i, result in enumerate(sel.results)}
-                )
+        if sel is not None:
+            boxes = {result.exposure: sel.stars_in(i) for i, result in enumerate(sel.results)}
         self.window.image_panel.set_star_boxes(boxes)
-        if self._selection is not None:
-            points = self._selection.points()
+        if sel is not None:
+            points = sel.points()
             self.window.curve_panel.set_points(
-                points, [self._selection.results[p.exposure].binning for p in points]
+                points, [sel.results[p.exposure].binning for p in points]
             )
-        single = self._single_selection
-        if single is not None and single.results:
-            fwhm = single.mean_fwhm(0)
-            self.window.control_panel.set_single_fwhm(
-                fwhm, focus.fwhm_arcsec(fwhm, single.results[0].binning)
-            )
+        self._update_single_fwhm()
+
+    def _update_single_fwhm(self, *_):
+        """
+        Show the displayed exposure's FWHM on the Single tab: the mean over the
+        selected stars, in pixels and arcseconds, or dashes if nothing is
+        displayed or it has no measurement.  Also the slot for
+        :attr:`~nickel_focus.gui.views.image_panel.ImagePanel.displayedResultChanged`.
+        """
+        sel, index = self._displayed_selection()
+        if sel is None:
+            self.window.control_panel.set_single_fwhm(None, None)
+            return
+        fwhm = sel.mean_fwhm(index)
+        self.window.control_panel.set_single_fwhm(
+            fwhm, focus.fwhm_arcsec(fwhm, sel.results[index].binning)
+        )
 
     def _displayed_selection(self):
         """
@@ -830,14 +934,12 @@ class Controller(QtCore.QObject):
         position in it, or ``(None, None)``.
         """
         current = self.window.image_panel.current_result
-        if current is None:
+        sel = self._selection
+        if current is None or sel is None:
             return None, None
-        for sel in (self._single_selection, self._selection):
-            if sel is None:
-                continue
-            for i, result in enumerate(sel.results):
-                if result.exposure == current.exposure:
-                    return sel, i
+        for i, result in enumerate(sel.results):
+            if result.exposure == current.exposure:
+                return sel, i
         return None, None
 
     def _on_star_added(self, x, y):
@@ -861,8 +963,7 @@ class Controller(QtCore.QObject):
             f'{len(sel.results)} exposures.'
         )
         self._show_selection()
-        if sel is self._selection:
-            self._refit()
+        self._refit()
 
     def _on_star_removed(self, x, y):
         """
@@ -881,30 +982,33 @@ class Controller(QtCore.QObject):
             return
         log.info(f'Removed the star at ({sx:.1f}, {sy:.1f}).')
         self._show_selection()
-        if sel is self._selection:
-            self._refit()
+        self._refit()
 
-    def _refit(self):
+    def _refit(self, quiet=False):
         """
-        Fit the loaded sequence's selected stars' pooled data, log the best
-        focus, and make it the Single tab's default; or warn if there's too
-        little to fit.
+        Fit the selected stars' pooled data and log the best focus; or report
+        that there's too little to fit -- a warning, or with ``quiet`` (after
+        a single exposure, when too few points is expected) just a note.  The
+        Single tab's focus value is left alone, so a value typed for the next
+        exposure is never overwritten; only a finished sequence sets it (see
+        :meth:`~nickel_focus.gui.controller.Controller._on_focus_sequence_finished`).
         """
+        points = self._selection.points()
         try:
             *_, best_focus, best_fwhm = self._selection.fit()
         except ValueError as e:
-            if not self._selection.points():
+            if quiet:
+                log.info(f'{len(points)} point(s) on the focus curve; a fit needs at least 3.')
+            elif not points:
                 log.warning("No data to fit; press 'a' on a star to add one.")
             else:
                 log.warning(f'{e}.')
             return
-        points = self._selection.points()
         binning = focus.common_binning(self._selection.results[p.exposure].binning for p in points)
         log.info(
             f'Refit {len(points)} points from {len(self._selection.stars)} star(s): best focus {best_focus:.1f}, '
             f'expected FWHM {focus.fwhm_text(best_fwhm, binning)}'
         )
-        self.window.control_panel.show_best_focus(best_focus)
 
     def _on_focus_worker_finished(self):
         """
@@ -934,6 +1038,7 @@ class Controller(QtCore.QObject):
             # it.
             self.focus_worker.wait()
         self.focus_worker = None
+        self._single_sequence = None
         self._set_running(False)
 
     def _on_source_selected(self, x, y):
@@ -1343,6 +1448,11 @@ def _seclk_state(value):
 def _expstate_state(value):
     """``EXPSTATE``: green if the camera is ``Ready``, yellow otherwise."""
     return 'ok' if _normalize(value) == 'ready' else 'warn'
+
+
+def _binning_text(binning):
+    """A binning for the Log, e.g. ``'2x2'``, or ``'unknown'``."""
+    return 'unknown' if binning is None else f'{binning}x{binning}'
 
 
 def _focus_text(value):

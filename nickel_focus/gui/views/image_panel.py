@@ -80,7 +80,10 @@ class ImagePanel(QtWidgets.QWidget):
     note that "most recently
     added" is not the same as "highest focus value," since an adaptive
     (:class:`~nickel_focus.focus.AutomatedFocusSequence`) run doesn't acquire
-    focus values in order.
+    focus values in order.  An exposure added with ``show=True`` (e.g. a
+    single exposure the user asked for) is displayed regardless.  Every
+    change of the displayed exposure is announced with
+    :attr:`~nickel_focus.gui.views.image_panel.ImagePanel.displayedResultChanged`.
 
     Hovering over a displayed source and pressing 'm' emits
     :attr:`~nickel_focus.gui.views.image_panel.ImagePanel.sourceSelected` with
@@ -141,6 +144,11 @@ class ImagePanel(QtWidgets.QWidget):
     #: Emitted with the ``(x, y)`` data coordinates under the cursor when 'd' is
     #: pressed, only while selection is enabled.
     starRemoved = QtCore.Signal(float, float)
+
+    #: Emitted with the newly displayed :class:`~nickel_focus.focus.StepResult`
+    #: whenever it changes (a new or picked exposure, or an updated
+    #: measurement of it), or with None when the panel is cleared.
+    displayedResultChanged = QtCore.Signal(object)
 
     POINTING_COLOR = 'cyan'
     """The color of a pending pointing offset's line, markers, and label."""
@@ -360,14 +368,16 @@ class ImagePanel(QtWidgets.QWidget):
         detail = result.object_name or f'focus={result.focus_value:.1f}'
         return f'{result.exposure.name} - {detail}'
 
-    def add_result(self, result):
+    def add_result(self, result, show=False):
         """
         Add a newly-collected :class:`~nickel_focus.focus.StepResult` to the
         exposure drop-down, inserted to keep it sorted by focus value, and
-        display it if this panel is currently tracking the most recently added
-        exposure (see the class docstring).
+        display it if ``show`` is True or this panel is currently tracking the
+        most recently added exposure (see the class docstring).
         """
-        tracking_latest = self._current is None or self._current is self._latest_result
+        tracking_latest = (
+            show or self._current is None or self._current is self._latest_result
+        )
 
         focus_values = [r.focus_value for r in self._results]
         insert_at = bisect.bisect_right(focus_values, result.focus_value)
@@ -420,6 +430,7 @@ class ImagePanel(QtWidgets.QWidget):
         self._current = result
         self._zoom = 1.0
         self._render(reset_view=True)
+        self.displayedResultChanged.emit(result)
 
     def _show_result_preserving_view(self, result):
         """
@@ -445,6 +456,7 @@ class ImagePanel(QtWidgets.QWidget):
         new_y0 = round(center_y - new_view_h / 2)
         self._set_scroll_position(new_x0, new_y0)
         self._render(reset_view=False)
+        self.displayedResultChanged.emit(result)
 
     def reset(self):
         """Clear the panel: no exposures, nothing displayed."""
@@ -460,6 +472,7 @@ class ImagePanel(QtWidgets.QWidget):
         self._hide_readout()
         self.ax.clear()
         self.canvas.draw_idle()
+        self.displayedResultChanged.emit(None)
 
     def recenter(self):
         """Reset to a fit-to-view zoom (the 'r' key)."""

@@ -187,18 +187,74 @@ def test_each_tab_has_the_requested_buttons(qapp):
     assert button_texts(panel.slew_tab) == sorted([
         'Browse…', 'Move to Target', 'Offset by —', 'Object', 'Pointing *', 'Focusing *',
     ]), 'the Slew tab should have its file-browse, move, offset, and three find-nearest buttons'
-    assert button_texts(panel.single_tab) == ['Acquire', 'Mark centered', 'Use current focus'], \
-        'the Single tab should have Acquire, Mark centered, and Use current focus'
-    assert button_texts(panel.grid_tab) == ['Acquire', 'Interrupt'], \
-        'the Grid tab should have Acquire and Interrupt'
-    assert button_texts(panel.auto_tab) == ['Acquire', 'Interrupt'], \
-        'the Auto tab should have Acquire and Interrupt'
+    assert button_texts(panel.single_tab) == [
+        'Acquire', 'Clear', 'Mark centered', 'Use current focus'
+    ], 'the Single tab should have Acquire, Clear, Mark centered, and Use current focus'
+    assert button_texts(panel.grid_tab) == ['Acquire', 'Clear', 'Interrupt'], \
+        'the Grid tab should have Acquire, Clear, and Interrupt'
+    assert button_texts(panel.auto_tab) == ['Acquire', 'Clear', 'Interrupt'], \
+        'the Auto tab should have Acquire, Clear, and Interrupt'
     # Replay also has its pre-existing "Browse…" button, unrelated to
     # the acquisition action.
-    assert button_texts(panel.replay_tab) == ['Browse…', 'Load'], \
-        'the Replay tab should have Browse and Load'
+    assert button_texts(panel.replay_tab) == ['Browse…', 'Clear', 'Load'], \
+        'the Replay tab should have Browse, Load, and Clear'
     assert button_texts(panel.log_tab) == [], 'the Log tab should have no buttons'
     assert button_texts(panel.help_tab) == [], 'the Help tab should have no buttons'
+
+
+def _rect(widget, tab):
+    """``widget``'s geometry in ``tab``'s coordinates."""
+    return QtCore.QRect(widget.mapTo(tab, QtCore.QPoint(0, 0)), widget.size())
+
+
+@pytest.mark.parametrize('tab, left, right, below', [
+    ('single_tab', 'single_acquire_button', 'single_clear_button', 'single_mark_button'),
+    ('grid_tab', 'grid_acquire_button', 'grid_clear_button', 'grid_interrupt_button'),
+    ('auto_tab', 'auto_acquire_button', 'auto_clear_button', 'auto_interrupt_button'),
+    ('replay_tab', 'replay_load_button', 'replay_clear_button', None),
+])
+def test_clear_sits_beside_the_action_button(qapp, tab, left, right, below):
+    panel = FocusControlPanel()
+    panel.resize(800, 300)
+    panel.show()
+    panel.tabs.setCurrentWidget(getattr(panel, tab))
+    qapp.processEvents()
+    page = getattr(panel, tab)
+    left_rect, right_rect = _rect(getattr(panel, left), page), _rect(getattr(panel, right), page)
+
+    assert left_rect.center().y() == right_rect.center().y(), \
+        'Clear should be on the same row as the action button'
+    assert left_rect.right() < right_rect.left(), 'Clear should be to the right of the action'
+    if below is not None:
+        below_rect = _rect(getattr(panel, below), page)
+        assert below_rect.top() > left_rect.bottom(), \
+            'the full-width button should sit below the Acquire/Clear row'
+        assert below_rect.left() <= left_rect.left() and below_rect.right() >= right_rect.right(), \
+            'the button below should span the width of both buttons above it'
+    panel.close()
+
+
+def test_every_clear_button_emits_clear_requested(qapp):
+    panel = FocusControlPanel()
+    clears = []
+    panel.clearRequested.connect(lambda: clears.append(True))
+
+    for button in (panel.single_clear_button, panel.grid_clear_button, panel.auto_clear_button,
+                   panel.replay_clear_button):
+        button.click()
+
+    assert clears == [True] * 4, 'each Clear button should emit clearRequested once'
+
+
+def test_clear_buttons_are_disabled_while_running(qapp):
+    panel = FocusControlPanel()
+    buttons = (panel.single_clear_button, panel.grid_clear_button, panel.auto_clear_button,
+               panel.replay_clear_button)
+
+    panel.set_running(True)
+    assert not any(b.isEnabled() for b in buttons), 'Clear should be disabled while running'
+    panel.set_running(False)
+    assert all(b.isEnabled() for b in buttons), 'Clear should be enabled once nothing runs'
 
 
 def test_single_tab_acquire_emits_take_single_exposure_requested(qapp):

@@ -97,7 +97,8 @@ Tab</b>.  This will take a series of images at different focus values, fit a qua
 to the FWHM measurements, and provide you with a best focus value.</li>
 <li>The best focus value from the focus sequence will automatically be used to
 set the next focus to use in the <b>Single Tab</b>.  Select that tab and take
-another single image to confirm the best focus.</li>
+another single image to confirm the best focus.  This image is added to the
+sequence's focus curve, and the fit is updated.</li>
 <li>You're done!  You can return to the focus GUI throughout the night to update
 the focus, as needed.  You can either keep it open all night, or open and close
 the GUI each time you use it.  Click the "Quit" button in the upper left to
@@ -159,6 +160,11 @@ still isn't centered, repeat this procedure starting with step 2.</li>
 </ol>
 </p>
 
+<p> Moving the telescope (<b>Move to Target</b> or <b>Offset by …</b>) means the
+images already taken no longer show where the telescope points.  They stay on
+display until the next image is taken, which then replaces them all (see
+<a href="#clearing">Clearing images and measurements</a>).</p>
+
 <p />
 <hr>
 <p />
@@ -207,8 +213,11 @@ use of these sequences with the <b>Replay Tab</b>; see below).</li>
 </ul>
 </p>
 
-<p> In either tab, click <b>Acquire</b> to start the sequence.  You can click
-the <b>Interrupt</b> button to stop the sequence.  This stops the sequence <i>
+<p> In either tab, click <b>Acquire</b> to start the sequence.  Starting a
+sequence clears any images and measurements already shown.  The <b>Clear</b>
+button beside <b>Acquire</b> clears them without starting a sequence.  You can
+click the <b>Interrupt</b> button, below <b>Acquire</b> and <b>Clear</b>, to stop
+the sequence.  This stops the sequence <i>
 after it has finished all the components of the step</i>.  Each sequence step
 moves the focus, takes an exposure, measures the FWHM, adds the data to the
 plot, and refits the best-focus.  The sequence will only stop once all of those
@@ -270,7 +279,8 @@ use.</p>
 star nearest those pixel coordinates for the initial focus plot, regardless of
 whether or not it is the brightest star in the field.  The stars included in the
 fit to the focus curve (by adding or deleting them) is reset every time you run
-a new focus sequence, and the "marked" star coordinates are reset when you move
+a new focus sequence or the images are cleared, and the "marked" star
+coordinates are reset when you move
 the telescope (when using the Focus GUI to slew; it will not reset if you use a
 different GUI).  </p>
 
@@ -288,16 +298,43 @@ best focus and takes another image that can be used to confirm the best focus.
 Of course, you can enter a different value to test any other focus.  <b>Use
 current focus</b> fills in the telescope's current focus (rounded to a whole
 unit), so that <b>Acquire</b> takes an image without moving the focus.  Below
-it, the <b>FWHM</b> of the latest Single exposure is shown in pixels and
-arcseconds.  For a <b>Single Tab</b> exposure, you can also use the <b>a</b> and
-<b>d</b> keys in the image to add/remove FWHM measurements in the estimate
-displayed; all FWHM measurements are simply averaged.  </p>
+it, the <b>FWHM</b> of the image shown in the image panel is given in pixels and
+arcseconds; if more than one star is selected (using the <b>a</b> and <b>d</b>
+keys), it is the average of their FWHM measurements.  </p>
+
+<p> Every <b>Single Tab</b> image is shown as soon as it's taken and is added to
+the images already loaded: it appears in the <b>Exposure</b> drop-down (sorted
+by focus value), its FWHM is added to the focus curve, and once there are at
+least three points the fit and best focus are updated.  If no images are loaded,
+the first <b>Single Tab</b> image starts a new set.  You can therefore run your
+own focus sequence by entering a focus value and clicking <b>Acquire</b>,
+repeatedly.  These fits never change the <b>Focus value</b> you have entered;
+only a finished <b>Grid</b>, <b>Auto</b>, or <b>Replay</b> sequence sets it.  A
+<b>Single Tab</b> image starts a new set, instead of joining the loaded images,
+after the telescope has been moved, after a <b>Replay</b>, or if its binning
+differs from theirs; the <b>Log Tab</b> says why.  </p>
 
 <p> An exposure is always displayed, even if its stars can't be measured (for
 example, if no star is detected); the <b>Log Tab</b> gives the reason.  A
 <b>Single Tab</b> exposure then simply has no FWHM.  A <b>Grid Tab</b>, <b>Auto
 Tab</b>, or <b>Replay Tab</b> sequence needs every measurement, so it stops
 after showing that exposure.  </p>
+
+<a name="clearing">
+<h3>Clearing images and measurements</h3>
+
+<p> All the images and FWHM measurements (and the focus curve, its fit, and any
+pending pointing offset) are cleared:
+<ul>
+<li>when a <b>Grid</b>, <b>Auto</b>, or <b>Replay</b> sequence starts;</li>
+<li>when the next image is taken after <b>Move to Target</b> or <b>Offset by
+…</b> (even if the move failed, since the telescope may still have moved);</li>
+<li>when you click <b>Clear</b>, on the <b>Single</b>, <b>Grid</b>,
+<b>Auto</b>, or <b>Replay Tab</b>.</li>
+</ul>
+Clearing keeps the "marked" star and the <b>Single Tab</b>'s <b>Focus
+value</b>.  Moves made from another GUI (e.g., POCO) don't clear anything; click
+<b>Clear</b> yourself if the images shown no longer apply.</p>
 
 <p />
 <hr>
@@ -318,7 +355,10 @@ using this "Replay" option with data taken with the <b>Auto Tab</b>, you should
 start the sequence where the focus value begins to increment sequentially (which
 may or may not be possible).  The results are displayed exactly as for a live
 sequence, and the <b>a</b>, <b>d</b>, and <b>m</b> keys work exactly the same.
-(Note the <b>Replay Tab</b> was used to construct Figure 4.)  </p>
+(Note the <b>Replay Tab</b> was used to construct Figure 4.)  <b>Clear</b>,
+beside <b>Load</b>, clears the images and measurements.  A <b>Single Tab</b>
+image taken after a replay starts a new set rather than joining the replayed
+images.  </p>
 
 <p />
 <hr>

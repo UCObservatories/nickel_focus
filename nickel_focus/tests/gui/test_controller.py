@@ -304,7 +304,7 @@ def test_take_single_exposure_is_a_noop_while_something_is_running(qapp):
 
     controller.take_single_exposure(340.)
 
-    assert controller._standalone_focus_sequence is None, \
+    assert controller._single_sequence is None, \
         'a take-single-exposure request should be ignored while something is running'
 
 
@@ -331,17 +331,18 @@ def test_take_single_exposure_runs_against_fake_hardware(qapp, fake_hardware):
 
     assert controller.focus_worker is None, 'worker should be cleared once the exposure finishes'
     assert fake_hardware['sim'].focus == 345., 'the simulated focus should have been commanded'
-    assert controller.focus_sequence is None, \
-        'a standalone single exposure should not create/replace a loaded sequence'
+    assert isinstance(controller.focus_sequence, focus.ManualFocusSequence), \
+        'a single exposure with nothing loaded should start a dataset of its own'
+    assert len(controller.focus_sequence.exposures) == 1, 'the exposure should join the dataset'
     assert len(window.image_panel._results) == 1, \
         'the exposure should be displayed in the image panel'
-    assert window.curve_panel._results == [], \
-        'a standalone exposure should not appear on the focus curve'
+    assert len(_curve_points(window)) == 1, 'the exposure should be plotted on the focus curve'
+    assert controller._single_sequence is None, 'the hardware handle should be released'
     assert f'{345:.0f}' in _log_text(window), \
         'the result should be logged, and so shown on the Log tab'
 
 
-def test_source_selection_reanalyzes_a_standalone_exposure(qapp, fake_hardware):
+def test_source_selection_reanalyzes_a_single_exposure(qapp, fake_hardware):
     window = MainWindow()
     controller = Controller(window)
     controller.take_single_exposure(345.)
@@ -356,17 +357,16 @@ def test_source_selection_reanalyzes_a_standalone_exposure(qapp, fake_hardware):
         'reanalysis should update the exposure in place, not add a duplicate'
     assert window.image_panel._current.exposure == original_exposure, \
         'still the same exposure, just reanalyzed'
-    assert window.curve_panel._results == [], \
-        'a standalone reanalyzed exposure still should not appear on the focus curve'
+    assert len(_curve_points(window)) == 1, 'the reanalyzed exposure should stay on the curve'
 
 
-def test_start_focus_sequence_discards_standalone_focus_sequence_state(qapp, fake_hardware):
+def test_start_focus_sequence_clears_single_exposures(qapp, fake_hardware):
     window = MainWindow()
     controller = Controller(window)
     controller.take_single_exposure(345.)
     _wait_for_focus_worker(controller)
-    assert controller._standalone_focus_sequence is not None, \
-        'setup: a standalone exposure should exist'
+    single = controller.focus_sequence
+    assert single is not None, 'setup: a single exposure should have started a dataset'
 
     panel = window.control_panel
     panel.tabs.setCurrentWidget(panel.grid_tab)
@@ -375,9 +375,10 @@ def test_start_focus_sequence_discards_standalone_focus_sequence_state(qapp, fak
     panel.grid_nstep_spin.setValue(5)
     controller.start_focus_sequence()
 
-    assert controller._standalone_focus_sequence is None, \
-        'starting a new sequence should discard standalone single-exposure state'
+    assert controller.focus_sequence is not single, 'a new sequence should replace the dataset'
     _wait_for_focus_worker(controller)
+    assert len(window.image_panel._results) == 5, \
+        'only the new sequence\'s exposures should remain'
 
 
 def test_controller_without_ktl_shows_placeholder_current_position(qapp):
@@ -1438,11 +1439,11 @@ def test_controller_shares_one_service_per_ktl_service(qapp, fake_hardware):
     assert controller.telescope.poco is controller.poco, \
         'the Slew tab should use the shared telescope service'
     controller.take_single_exposure(345.)
-    standalone = controller._standalone_focus_sequence
+    single = controller._single_sequence
     _wait_for_focus_worker(controller)
-    assert standalone._focus.poco is controller.poco, \
+    assert single._focus.poco is controller.poco, \
         'a single exposure should use the shared telescope service'
-    assert standalone._exposure.cam is controller.cam, \
+    assert single._exposure.cam is controller.cam, \
         'a single exposure should use the shared camera service'
 
 
@@ -1925,14 +1926,13 @@ def test_a_and_d_on_a_single_exposure_update_its_mean_fwhm(qapp, fake_hardware):
     one_star = label.text()
 
     window.image_panel.starAdded.emit(70., 40.)
-    sel = controller._single_selection
+    sel = controller._selection
     mean = sel.mean_fwhm(0)
     arcsec = focus.fwhm_arcsec(mean, sel.results[0].binning)
     assert len(sel.stars_in(0)) == 2, 'setup: the second star should have been added'
     assert label.text() == f'FWHM: {mean:.2f} (pix); {arcsec:.2f} (arcsec)', \
         'the Single tab should show the mean FWHM of the selected stars'
-    assert _curve_points(window) == [], 'a Single exposure should never appear on the curve'
-    assert 'Refit' not in _log_text(window), 'a Single exposure should not be refit'
+    assert len(_curve_points(window)) == 2, 'both stars\' points should be on the curve'
 
     window.image_panel.starRemoved.emit(70., 40.)
     assert label.text() == one_star, 'removing the star should restore the one-star FWHM'
@@ -1977,3 +1977,200 @@ def test_curve_limits_are_recalculated_when_remeasured(qapp, three_star_sweep):
     assert _flat(window.curve_panel._fixed_limits) \
         == pytest.approx(_flat(controller._selection.plot_limits())), \
         'a new sequence should recalculate the limits'
+
+
+# -- one dataset: single exposures, clearing ---------------------------------------
+
+def _single(controller, focus_value):
+    controller.take_single_exposure(focus_value)
+    _wait_for_focus_worker(controller)
+
+
+def test_a_single_exposure_joins_a_finished_sequence(qapp, fake_hardware):
+    window = MainWindow()
+    controller = Controller(window)
+    _run_grid(controller, window)
+    grid = controller.focus_sequence
+    panel = window.control_panel
+    best = panel.single_focus_spin.value()
+    panel.single_focus_spin.setValue(best + 7)
+
+    _single(controller, best + 7)
+
+    assert controller.focus_sequence is grid, 'the single exposure should join the Grid data'
+    assert len(grid.exposures) == 4, 'the Grid data should now hold four exposures'
+    assert len(_curve_points(window)) == 4, 'the new point should be plotted'
+    assert 'Refit 4 points' in _log_text(window), 'the data should be refit with the new point'
+    assert panel.single_focus_spin.value() == best + 7, \
+        'a refit after a single exposure should not overwrite the focus value'
+    assert window.image_panel.current_result.focus_value == best + 7, \
+        'the single exposure should be displayed'
+
+
+def test_single_exposures_alone_fit_from_the_third_point(qapp, fake_hardware, caplog):
+    window = MainWindow()
+    controller = Controller(window)
+
+    with caplog.at_level(logging.INFO, logger='nickel_focus'):
+        _single(controller, 340.)
+        _single(controller, 350.)
+        assert not any(r.levelname == 'WARNING' for r in caplog.records), \
+            'too few points after a single exposure should not be a warning'
+        assert '2 point(s) on the focus curve; a fit needs at least 3.' in _log_text(window), \
+            'too few points should be noted'
+        _single(controller, 360.)
+
+    assert isinstance(controller.focus_sequence, focus.ManualFocusSequence), \
+        'single exposures alone should make a dataset of their own'
+    assert len(controller.focus_sequence.exposures) == 3, 'all three should be in the dataset'
+    assert 'Refit 3 points' in _log_text(window), 'the third point should give a fit'
+    assert window.curve_panel._fixed_limits is not None, \
+        'the curve limits should be fixed to include the new point'
+
+
+def test_a_single_exposure_is_shown_while_an_earlier_one_is_displayed(qapp, fake_hardware):
+    window = MainWindow()
+    controller = Controller(window)
+    _run_grid(controller, window)
+    combo = window.image_panel.exposure_combo
+    combo.setCurrentIndex(0)  # browse to an earlier exposure
+
+    _single(controller, 362.)
+
+    assert window.image_panel.current_result.focus_value == 362., \
+        'a single exposure should be displayed whatever was displayed before'
+
+
+def test_move_to_target_clears_when_the_next_image_arrives(qapp, fake_hardware):
+    window = MainWindow()
+    controller = Controller(window)
+    _single(controller, 340.)
+    _single(controller, 345.)
+
+    controller.move_to_target('05:30:00', '+20:15:00')
+    _wait_for_slew_worker(controller)
+
+    assert len(window.image_panel._results) == 2, 'the old images should stay until the next one'
+    assert 'will be cleared when the next image is taken' in _log_text(window), \
+        'the queued clear should be logged'
+    _single(controller, 350.)
+    assert len(window.image_panel._results) == 1, 'the next image should start a new set'
+    assert len(controller.focus_sequence.exposures) == 1, 'the dataset should be new'
+    assert 'Cleared the images and measurements (the telescope has moved (Move to Target))' \
+        in _log_text(window), 'the clear should be logged with its reason'
+
+
+def test_a_failed_offset_still_clears_when_the_next_image_arrives(qapp, fake_hardware):
+    window, controller = _single_exposure_with_offset(fake_hardware)
+    fake_hardware['sim'].relative_move_succeeds = False
+
+    controller.apply_pointing_offset()
+    _wait_for_offset_worker(controller)
+    _single(controller, 345.)
+
+    assert len(window.image_panel._results) == 1, \
+        'an offset, even a failed one, should clear the images when the next one arrives'
+    assert 'the telescope has moved (pointing offset)' in _log_text(window), \
+        'the clear should give the offset as its reason'
+
+
+def test_a_different_binning_starts_a_new_dataset(qapp, fake_hardware):
+    window = MainWindow()
+    controller = Controller(window)
+    window.control_panel.tabs.setCurrentWidget(window.control_panel.single_tab)
+    _single(controller, 340.)
+    first = controller.focus_sequence
+
+    window.control_panel.set_exposure_config({'binning': '2,2'})
+    _single(controller, 345.)
+
+    assert controller.focus_sequence is not first, 'a different binning should start a new set'
+    assert len(window.image_panel._results) == 1, 'only the new exposure should remain'
+    assert "binning (2x2) differs from the earlier exposures' (1x1)" in _log_text(window), \
+        'the reason should be logged'
+
+
+def test_a_single_exposure_does_not_join_a_replay(qapp, focus_sweep, fake_hardware):
+    window, controller = _make_controller(focus_sweep)
+    controller.start_focus_sequence()
+    _wait_for_focus_worker(controller)
+
+    _single(controller, 345.)
+
+    assert isinstance(controller.focus_sequence, focus.ManualFocusSequence), \
+        'a single exposure after a Replay should start a new set'
+    assert len(window.image_panel._results) == 1, 'the replayed exposures should be cleared'
+
+
+def test_clear_drops_the_data_but_keeps_the_marked_source(qapp, fake_hardware):
+    window, controller = _single_exposure_with_offset(fake_hardware)
+    controller.set_method((50., 50.))
+    panel = window.control_panel
+    assert controller.pointing_offset is not None, 'setup: an offset should be pending'
+
+    panel.single_clear_button.click()
+
+    assert controller.focus_sequence is None and controller._selection is None, \
+        'Clear should drop the dataset'
+    assert window.image_panel._results == [], 'Clear should empty the image panel'
+    assert _curve_points(window) == [], 'Clear should empty the focus curve'
+    assert controller.pointing_offset is None, 'Clear should drop the pending offset'
+    assert panel.single_fwhm_label.text() == 'FWHM: — (pix); — (arcsec)', \
+        'Clear should reset the FWHM readout'
+    assert controller.method == (50., 50.), 'Clear should keep the marked source'
+    assert 'Cleared the images and measurements (Clear pressed)' in _log_text(window), \
+        'Clear should be logged'
+
+
+def test_clear_is_ignored_while_something_runs(qapp, fake_hardware):
+    window = MainWindow()
+    controller = Controller(window)
+    _single(controller, 340.)
+    controller.slew_worker = types.SimpleNamespace()  # pretend a slew is running
+
+    controller.clear()
+
+    assert len(window.image_panel._results) == 1, 'Clear should do nothing while busy'
+    controller.slew_worker = None
+
+
+def test_clear_cancels_a_queued_clear(qapp, fake_hardware):
+    window = MainWindow()
+    controller = Controller(window)
+    _single(controller, 340.)
+    controller._queue_clear('Move to Target')
+
+    controller.clear()
+    _single(controller, 345.)
+    _single(controller, 350.)
+
+    assert len(controller.focus_sequence.exposures) == 2, \
+        'after Clear, single exposures should accumulate again'
+
+
+def test_single_fwhm_follows_the_displayed_exposure(qapp, fake_hardware):
+    window = MainWindow()
+    controller = Controller(window)
+    _run_grid(controller, window)
+    label = window.control_panel.single_fwhm_label
+    combo = window.image_panel.exposure_combo
+
+    for index in range(combo.count()):
+        combo.setCurrentIndex(index)
+        result = window.image_panel.current_result
+        expected = (f'FWHM: {result.fwhm:.2f} (pix); '
+                    f'{focus.fwhm_arcsec(result.fwhm, result.binning):.2f} (arcsec)')
+        assert label.text() == expected, \
+            f'the FWHM readout should describe exposure {index}, the one displayed'
+
+
+def test_adding_a_star_does_not_change_the_focus_value(qapp, three_star_sweep):
+    window, controller = _three_star_replay(three_star_sweep)
+    panel = window.control_panel
+    panel.single_focus_spin.setValue(333)
+
+    window.image_panel.starAdded.emit(70., 40.)
+
+    assert 'Refit' in _log_text(window), 'setup: adding a star should refit'
+    assert panel.single_focus_spin.value() == 333, \
+        'a refit after adding a star should not overwrite the focus value'

@@ -56,6 +56,36 @@ def test_manual_selection_is_not_disrupted_by_new_results(qapp, focus_sweep):
     assert results[3] in panel._results, 'the new result should still be listed in the dropdown'
 
 
+def test_add_result_with_show_displays_it_regardless(qapp, focus_sweep):
+    results = _step_results(focus_sweep)
+    panel = ImagePanel()
+    for result in results[:3]:
+        panel.add_result(result)
+    panel.exposure_combo.setCurrentIndex(0)  # browse to an earlier exposure
+
+    panel.add_result(results[3], show=True)
+
+    assert panel.current_result is results[3], \
+        'an exposure added with show=True should be displayed whatever was shown'
+    assert panel.exposure_combo.currentText() == panel.exposure_label(results[3]), \
+        'the drop-down should select it too'
+
+
+def test_displayed_result_changes_are_announced(qapp, focus_sweep):
+    results = _step_results(focus_sweep)
+    panel = ImagePanel()
+    shown = []
+    panel.displayedResultChanged.connect(shown.append)
+
+    panel.add_result(results[0])
+    panel.add_result(results[1])
+    panel.exposure_combo.setCurrentIndex(0)
+    panel.reset()
+
+    assert shown == [results[0], results[1], results[0], None], \
+        'each new display, drop-down pick, and reset should be announced'
+
+
 def test_m_key_emits_signal_only_when_selection_enabled(qapp, focus_sweep):
     results = _step_results(focus_sweep)
     panel = ImagePanel()

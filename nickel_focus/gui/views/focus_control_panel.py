@@ -464,10 +464,13 @@ class FocusControlPanel(QtWidgets.QWidget):
     parameters (or, for Replay, on-disk file input) on the left, the focus
     value(s) that define the sequence on the right -- with its own acquisition
     button(s) below both, spanning the full tab width rather than belonging to
-    either sub-panel: Single has "Acquire", and below it "Mark centered" (see
+    either sub-panel: Single has "Acquire" and "Clear", and below them "Mark
+    centered" (see
     :meth:`~nickel_focus.gui.views.focus_control_panel.FocusControlPanel.set_mark_centered_available`);
-    Grid and Auto have "Acquire" and "Interrupt"; Replay has "Load". Log and
-    Help have no action buttons.
+    Grid and Auto have "Acquire" and "Clear", and below them "Interrupt";
+    Replay has "Load" and "Clear".  Every "Clear" emits
+    :attr:`~nickel_focus.gui.views.focus_control_panel.FocusControlPanel.clearRequested`.
+    Log and Help have no action buttons.
     Because a :class:`PySide6.QtWidgets.QTabWidget` only lets the user interact
     with the currently visible page, each button unambiguously means "do this
     tab's action" -- there's no need to track which tab is active to decide what
@@ -505,7 +508,7 @@ class FocusControlPanel(QtWidgets.QWidget):
     :meth:`~nickel_focus.gui.views.focus_control_panel.FocusControlPanel.set_exposure_config`).
 
     The Single tab doubles as "move to best focus": its focus field defaults to
-    the most recent fitted best focus (via
+    the most recent sequence's fitted best focus (via
     :meth:`~nickel_focus.gui.views.focus_control_panel.FocusControlPanel.show_best_focus`),
     so acquiring a single exposure there with the default value *is* moving to
     best focus; changing the value first tests any other focus instead.  There
@@ -559,6 +562,9 @@ class FocusControlPanel(QtWidgets.QWidget):
         Emitted when the Slew tab's "Offset by ..." button is clicked; the
         Controller should apply its pending pointing offset (see
         :meth:`~nickel_focus.gui.views.focus_control_panel.FocusControlPanel.show_pointing_offset`).
+    clearRequested : :class:`PySide6.QtCore.Signal`
+        Emitted when "Clear" is clicked on the Single, Grid, Auto, or Replay
+        tab; the Controller should clear the images and measurements.
     markCenteredRequested : :class:`PySide6.QtCore.Signal`
         Emitted when the Single tab's "Mark centered" button is clicked; the
         Controller should mark the telescope centered on its target (see
@@ -584,6 +590,7 @@ class FocusControlPanel(QtWidgets.QWidget):
     useCurrentFocusRequested = QtCore.Signal()
     applyPointingOffsetRequested = QtCore.Signal()
     markCenteredRequested = QtCore.Signal()
+    clearRequested = QtCore.Signal()
     exposureSettingEdited = QtCore.Signal(str, object)
 
     NO_POINTING_OFFSET = 'Offset by —'
@@ -666,6 +673,11 @@ class FocusControlPanel(QtWidgets.QWidget):
             self.single_acquire_button, self.grid_acquire_button,
             self.auto_acquire_button, self.replay_load_button,
         ]
+        # The "Clear" buttons, disabled while anything is running.
+        self._clear_buttons = [
+            self.single_clear_button, self.grid_clear_button, self.auto_clear_button,
+            self.replay_clear_button,
+        ]
         # The "stop" buttons on Grid/Auto, enabled only while something
         # is running -- either one works, since `stopRequested` always
         # targets whatever's actually running, regardless of which tab
@@ -678,22 +690,31 @@ class FocusControlPanel(QtWidgets.QWidget):
 
     # -- widget construction ----------------------------------------------
 
-    def _build_acquire_interrupt_row(self):
+    def _build_clear_button(self):
+        """A "Clear" button wired to :attr:`clearRequested`."""
+        button = QtWidgets.QPushButton('Clear')
+        button.clicked.connect(self.clearRequested.emit)
+        return button
+
+    def _build_acquire_clear_rows(self):
         """
-        An "Acquire"/"Interrupt" button pair wired to
-        :attr:`~nickel_focus.gui.views.focus_control_panel.FocusControlPanel.startRequested`/
-        :attr:`~nickel_focus.gui.views.focus_control_panel.FocusControlPanel.stopRequested`,
-        used identically by the Grid and Auto tabs (the only two tabs with a
-        running, interruptible sequence). Interrupt starts disabled; see
+        The Grid and Auto tabs' buttons (the only two tabs with a running,
+        interruptible sequence): an "Acquire"/"Clear" pair, with "Acquire"
+        wired to
+        :attr:`~nickel_focus.gui.views.focus_control_panel.FocusControlPanel.startRequested`,
+        and below them "Interrupt", across the full width, wired to
+        :attr:`~nickel_focus.gui.views.focus_control_panel.FocusControlPanel.stopRequested`.
+        Interrupt starts disabled; see
         :meth:`~nickel_focus.gui.views.focus_control_panel.FocusControlPanel.set_running`/
         :meth:`~nickel_focus.gui.views.focus_control_panel.FocusControlPanel.set_stopping`
-        for how the two buttons' enabled states are actually managed once the
+        for how the buttons' enabled states are actually managed once the
         panel is in use.
 
         Returns
         -------
         tuple
-            ``(button_row, acquire_button, interrupt_button)``.
+            ``(button_rows, acquire_button, clear_button, interrupt_button)``,
+            where ``button_rows`` is a list of the two rows' layouts.
         """
         acquire_button = QtWidgets.QPushButton('Acquire')
         # Connecting a button's `clicked` signal straight to another
@@ -702,10 +723,12 @@ class FocusControlPanel(QtWidgets.QWidget):
         # itself just a callable, so anything that can be a slot
         # (including it) can be connected directly.
         acquire_button.clicked.connect(self.startRequested.emit)
+        clear_button = self._build_clear_button()
         interrupt_button = QtWidgets.QPushButton('Interrupt')
         interrupt_button.setEnabled(False)
         interrupt_button.clicked.connect(self.stopRequested.emit)
-        return _button_row(acquire_button, interrupt_button), acquire_button, interrupt_button
+        rows = [_button_row(acquire_button, clear_button), _button_row(interrupt_button)]
+        return rows, acquire_button, clear_button, interrupt_button
 
     def _build_slew_tab(self):
         """
@@ -848,9 +871,10 @@ class FocusControlPanel(QtWidgets.QWidget):
         """
         Build the Single tab as two side-by-side sub-panels -- exposure
         settings, focus value (with a "Use current focus" button below it, and
-        the latest exposure's FWHM below that) --
-        with "Acquire" below both, and "Mark centered" below that, each
-        spanning the full tab width rather than belonging to either one.
+        the displayed exposure's FWHM below that) --
+        with "Acquire" and "Clear" below both, and "Mark centered" below
+        those, each row spanning the full tab width rather than belonging to
+        either one.
         """
         self.single_focus_spin = _int_spin(165, 500, 340)
         (
@@ -859,7 +883,7 @@ class FocusControlPanel(QtWidgets.QWidget):
         ) = _exposure_field_rows()
         self.single_current_focus_button = QtWidgets.QPushButton('Use current focus')
         self.single_current_focus_button.clicked.connect(self.useCurrentFocusRequested.emit)
-        # The latest Single exposure's FWHM (see set_single_fwhm).
+        # The displayed exposure's FWHM (see set_single_fwhm).
         self.single_fwhm_label = QtWidgets.QLabel()
         self.set_single_fwhm(None, None)
         focus_rows = [
@@ -873,6 +897,7 @@ class FocusControlPanel(QtWidgets.QWidget):
         self.single_acquire_button.clicked.connect(
             lambda: self.takeSingleExposureRequested.emit(self.single_focus_spin.value())
         )
+        self.single_clear_button = self._build_clear_button()
 
         # Disabled until set_mark_centered_available says otherwise.
         self.single_mark_button = QtWidgets.QPushButton('Mark centered')
@@ -885,7 +910,7 @@ class FocusControlPanel(QtWidgets.QWidget):
 
         layout = QtWidgets.QVBoxLayout()
         layout.addLayout(columns)
-        layout.addLayout(_button_row(self.single_acquire_button))
+        layout.addLayout(_button_row(self.single_acquire_button, self.single_clear_button))
         layout.addLayout(_button_row(self.single_mark_button))
         layout.addStretch(1)
         return _tab_widget(layout)
@@ -893,8 +918,8 @@ class FocusControlPanel(QtWidgets.QWidget):
     def _build_grid_tab(self):
         """
         Build the Grid tab as two side-by-side sub-panels -- exposure settings,
-        start focus/step size/number of steps -- with Acquire/Interrupt below
-        both, spanning the full tab width.
+        start focus/step size/number of steps -- with Acquire/Clear below
+        both, and Interrupt below those, spanning the full tab width.
         """
         self.grid_start_spin = _int_spin(165, 500, 340)
         self.grid_step_spin = _int_spin(1, 100, 5)
@@ -909,8 +934,9 @@ class FocusControlPanel(QtWidgets.QWidget):
             ('Number of steps:', self.grid_nstep_spin),
         ]
         (
-            button_row, self.grid_acquire_button, self.grid_interrupt_button
-        ) = self._build_acquire_interrupt_row()
+            button_rows, self.grid_acquire_button, self.grid_clear_button,
+            self.grid_interrupt_button
+        ) = self._build_acquire_clear_rows()
 
         columns = QtWidgets.QHBoxLayout()
         columns.addWidget(_group_box(exposure_rows), 1)
@@ -918,15 +944,16 @@ class FocusControlPanel(QtWidgets.QWidget):
 
         layout = QtWidgets.QVBoxLayout()
         layout.addLayout(columns)
-        layout.addLayout(button_row)
+        for row in button_rows:
+            layout.addLayout(row)
         layout.addStretch(1)
         return _tab_widget(layout)
 
     def _build_auto_tab(self):
         """
         Build the Auto tab as two side-by-side sub-panels -- exposure settings,
-        start focus/step size/max steps -- with Acquire/Interrupt below both,
-        spanning the full tab width.
+        start focus/step size/max steps -- with Acquire/Clear below both, and
+        Interrupt below those, spanning the full tab width.
         """
         self.auto_start_spin = _int_spin(165, 500, 340)
         self.auto_step_spin = _int_spin(1, 100, 5)
@@ -941,8 +968,9 @@ class FocusControlPanel(QtWidgets.QWidget):
             ('Max steps:', self.auto_maxsteps_spin),
         ]
         (
-            button_row, self.auto_acquire_button, self.auto_interrupt_button
-        ) = self._build_acquire_interrupt_row()
+            button_rows, self.auto_acquire_button, self.auto_clear_button,
+            self.auto_interrupt_button
+        ) = self._build_acquire_clear_rows()
 
         columns = QtWidgets.QHBoxLayout()
         columns.addWidget(_group_box(exposure_rows), 1)
@@ -950,7 +978,8 @@ class FocusControlPanel(QtWidgets.QWidget):
 
         layout = QtWidgets.QVBoxLayout()
         layout.addLayout(columns)
-        layout.addLayout(button_row)
+        for row in button_rows:
+            layout.addLayout(row)
         layout.addStretch(1)
         return _tab_widget(layout)
 
@@ -958,8 +987,8 @@ class FocusControlPanel(QtWidgets.QWidget):
         """
         Build the Replay tab as two side-by-side sub-panels -- on-disk file
         input (data directory, filename fields), the focus grid describing the
-        sequence to replay -- with "Load" below both, spanning the full tab
-        width.
+        sequence to replay -- with "Load" and "Clear" below both, spanning the
+        full tab width.
         """
         self.replay_datadir_edit = QtWidgets.QLineEdit('.')
         self.replay_browse_button = QtWidgets.QPushButton('Browse…')
@@ -998,6 +1027,7 @@ class FocusControlPanel(QtWidgets.QWidget):
 
         self.replay_load_button = QtWidgets.QPushButton('Load')
         self.replay_load_button.clicked.connect(self.startRequested.emit)
+        self.replay_clear_button = self._build_clear_button()
 
         columns = QtWidgets.QHBoxLayout()
         columns.addWidget(file_group, 1)
@@ -1005,7 +1035,7 @@ class FocusControlPanel(QtWidgets.QWidget):
 
         layout = QtWidgets.QVBoxLayout()
         layout.addLayout(columns)
-        layout.addLayout(_button_row(self.replay_load_button))
+        layout.addLayout(_button_row(self.replay_load_button, self.replay_clear_button))
         layout.addStretch(1)
         return _tab_widget(layout)
 
@@ -1038,11 +1068,17 @@ class FocusControlPanel(QtWidgets.QWidget):
             'offset part of the pointing for later targets; a new target '
             'without the mark discards it.<br><br>'
             '<b>Single</b> — take one exposure at the given focus. '
-            'Defaults to the most recent fitted best focus, so acquiring '
-            'it as-is moves to best focus; change the value first to '
-            'test any other focus, or press "Use current focus" to expose '
-            'at the focus the telescope is at now. The FWHM of the latest '
-            'Single exposure is shown below.<br><br>'
+            'Defaults to the best focus of the most recent Grid, Auto, or '
+            'Replay sequence, so acquiring it as-is moves to best focus; '
+            'change the value first to test any other focus, or press "Use '
+            'current focus" to expose at the focus the telescope is at now. '
+            'Each exposure is added to the images already loaded, plotted on '
+            'the focus curve, and refit (from three points), so a series of '
+            'Single exposures is a focus sequence of its own; the focus value '
+            'you enter is never overwritten by these fits. It starts a new '
+            'set instead after a move or offset, after a Replay, or if the '
+            'binning differs. The FWHM of the displayed image (the mean of '
+            'its selected stars) is shown below "Use current focus".<br><br>'
             '<b>Exposure settings</b> (Single, Grid, Auto) — show the '
             "camera's current settings, including changes made from other "
             'programs, and are the same on all three tabs. Choosing a speed '
@@ -1067,6 +1103,10 @@ class FocusControlPanel(QtWidgets.QWidget):
             'again.<br><br>'
             '<b>Acquire / Load</b> — run the action configured in that '
             'tab.<br>'
+            '<b>Clear</b> — remove all images and FWHM measurements (and a '
+            'pending pointing offset). Starting a Grid, Auto, or Replay '
+            'sequence also clears them; "Move to Target" and "Offset by ..." '
+            'clear them when the next image is taken.<br>'
             '<b>Interrupt</b> — stop a running Grid/Auto sequence between '
             'steps (does not abort the current exposure).<br><br>'
             '<b>Status bar</b> (above the image) — green is ready, yellow '
@@ -1295,7 +1335,7 @@ class FocusControlPanel(QtWidgets.QWidget):
         self._running = running
         for widget in self._config_widgets:
             widget.setEnabled(not running)
-        for button in self._acquire_buttons:
+        for button in self._acquire_buttons + self._clear_buttons:
             button.setEnabled(not running)
         for button in self._interrupt_buttons:
             button.setEnabled(running)
@@ -1413,11 +1453,11 @@ class FocusControlPanel(QtWidgets.QWidget):
 
     def set_single_fwhm(self, pixels, arcsec):
         """
-        Show the latest Single exposure's FWHM below "Use current focus", e.g.
-        ``'FWHM: 3.21 (pix); 1.07 (arcsec)'``.  Either value may be None
-        (not measured, or the binning is unknown), shown as ``—``; with
-        both None (e.g. before any exposure) the label reads
-        ``'FWHM: — (pix); — (arcsec)'``.
+        Show the displayed exposure's FWHM (the mean over its selected
+        stars) below "Use current focus", e.g. ``'FWHM: 3.21 (pix); 1.07
+        (arcsec)'``.  Either value may be None (not measured, or the binning
+        is unknown), shown as ``—``; with both None (e.g. nothing displayed)
+        the label reads ``'FWHM: — (pix); — (arcsec)'``.
 
         Parameters
         ----------
@@ -1436,7 +1476,8 @@ class FocusControlPanel(QtWidgets.QWidget):
         Set a completed sequence's fitted best focus as the Single tab's
         default focus value -- rounded, since a focus value is a whole-unit
         telescope position even though the fit itself can land on a fractional
-        one.
+        one.  Refits after a single exposure, or after adding or removing a
+        star, don't call this, so a value typed for the next exposure is kept.
 
         Parameters
         ----------
