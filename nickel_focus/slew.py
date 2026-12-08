@@ -52,10 +52,27 @@ largest offset the GUI measures
 (:data:`~nickel_focus.pointing.MAX_POINTING_OFFSET`) would take.
 """
 
+OFFSET_SETTLE = 3.
+"""
+Seconds, once a pointing offset's move has finished with the relative-offset
+totals short of the requested ones, to wait for poco to start a separate move
+for the second axis before giving up.  Moves start within 0.4 s.
+"""
+
 OFFSET_MATCH = 0.05
 """
-How close (arcsec) the relative-offset totals must come to the requested
-ones before the mark.
+The smallest tolerance (arcsec) on each relative-offset total after a
+pointing offset; see :data:`OFFSET_MATCH_FRACTION`.
+"""
+
+OFFSET_MATCH_FRACTION = 0.01
+"""
+The tolerance on each relative-offset total after a pointing offset, as a
+fraction of the larger of that axis's move and its expected total (but at
+least :data:`OFFSET_MATCH`).  Poco's totals don't exactly reproduce large
+offsets: after -246.67 arcsec E with +262.74 arcsec N (2026-12-07), the RA
+total read -246.73 arcsec, 0.02% off.  A fraction this size still catches an
+axis that wasn't applied at all.
 """
 
 MARK_TIMEOUT = 5.
@@ -253,10 +270,16 @@ class NickelTelescopePointing:
           an axis with no offset isn't written), and wait up to
           :data:`OFFSET_START_TIMEOUT` for ``POCOCMD`` to broadcast ``1``.
           Poco merges the second move into the first.
-        - Wait for ``POCOCMD`` to leave ``1`` (raise if it reads ``-1``) and
-          for the totals to reach the starting ones plus the offset (within
-          :data:`OFFSET_MATCH`), within :data:`OFFSET_TIMEOUT` in all.
-          Waiting for both covers a second move that poco runs separately.
+        - Wait for ``POCOCMD`` to leave ``1`` (raise if it reads ``-1``), then
+          check that the totals have reached the starting ones plus the
+          offset, each within :data:`OFFSET_MATCH_FRACTION` of the larger of
+          the axis's move and its expected total, but at least
+          :data:`OFFSET_MATCH`.  A match outside :data:`OFFSET_MATCH` alone
+          is logged.  If the totals fall short, wait up to
+          :data:`OFFSET_SETTLE` for poco to start a separate move for the
+          second axis, and wait for that one as well; if none starts, read
+          the totals once more and raise if they still don't match.  The
+          whole wait is limited to :data:`OFFSET_TIMEOUT`.
 
         With no offset on either axis, nothing is written.
 
@@ -271,8 +294,8 @@ class NickelTelescopePointing:
         ValueError
             Raised if telescope movement is disabled, tracking is disabled,
             the telescope is still moving, or the move doesn't start, fails,
-            or doesn't finish at the requested offset within
-            :data:`OFFSET_TIMEOUT`.
+            doesn't finish within :data:`OFFSET_TIMEOUT`, or finishes without
+            reaching the requested offset.
         ~nickel_focus.services.base.KTLTimeoutError
             Raised if the telescope service doesn't reply.
         """
@@ -357,6 +380,10 @@ class NickelTelescopePointing:
                 f'The telescope did not start moving within {OFFSET_START_TIMEOUT:g} s of the '
                 'relative offset (nickelpoco.POCRARC/POCDERE) being written.'
             )
+        tolerance = tuple(
+            max(OFFSET_MATCH, OFFSET_MATCH_FRACTION * max(abs(move), abs(total)))
+            for move, total in zip((east, north), totals)
+        )
         end = time.monotonic() + OFFSET_TIMEOUT
         while True:
             require(
@@ -364,18 +391,48 @@ class NickelTelescopePointing:
                 f'The offset did not finish within {OFFSET_TIMEOUT:g} s.',
                 'No reply from nickelpoco.POCOCMD; cannot tell whether the offset finished.'
             )
-            if self.poco.move_state() == -1:
+            # Watch before reading, so a second move that starts from here on is seen.
+            started = self.poco.watch_move_start()
+            state = self.poco.move_state()
+            if state == -1:
                 raise ValueError('The offset failed (nickelpoco.POCOCMD = -1).')
-            reached = self.poco.relative_offset()
-            if all(abs(r - t) <= OFFSET_MATCH for r, t in zip(reached, totals)):
+            if state == 1:
+                continue  # a second move started before the watch began
+            if self._offset_reached(totals, tolerance):
                 return
-            if time.monotonic() >= end:
-                raise ValueError(
-                    f'The offset finished, but the relative offset (nickelpoco.POCRARCT, '
-                    f'POCDERET) is {reached[0]:+.2f}" E, {reached[1]:+.2f}" N, not the expected '
-                    f'{totals[0]:+.2f}" E, {totals[1]:+.2f}" N, after {OFFSET_TIMEOUT:g} s.'
-                )
-            time.sleep(0.1)
+            # Short: poco may run the second axis as its own move.
+            settle = min(OFFSET_SETTLE, max(end - time.monotonic(), 0.))
+            if started.wait(settle):
+                continue
+            reached = self.poco.relative_offset()
+            if self._offset_reached(totals, tolerance, reached):
+                return
+            raise ValueError(
+                f'The offset finished, but the relative offset (nickelpoco.POCRARCT, '
+                f'POCDERET) is {reached[0]:+.2f}" E, {reached[1]:+.2f}" N, not the expected '
+                f'{totals[0]:+.2f}" E, {totals[1]:+.2f}" N (within {tolerance[0]:.2f}", '
+                f'{tolerance[1]:.2f}"), and no further move started within {settle:g} s.'
+            )
+
+    def _offset_reached(self, totals, tolerance, reached=None):
+        """
+        Whether the relative offset totals (read now, unless ``reached`` is
+        given) are each within ``tolerance`` of ``totals``; a match outside
+        :data:`OFFSET_MATCH` alone is logged (see :meth:`apply_offset`).
+        """
+        if reached is None:
+            reached = self.poco.relative_offset()
+        difference = tuple(r - t for r, t in zip(reached, totals))
+        if any(abs(d) > tol for d, tol in zip(difference, tolerance)):
+            return False
+        if any(abs(d) > OFFSET_MATCH for d in difference):
+            log.info(
+                f'The relative offset (nickelpoco.POCRARCT, POCDERET) is {reached[0]:+.2f}" E, '
+                f'{reached[1]:+.2f}" N, {difference[0]:+.2f}" E, {difference[1]:+.2f}" N from '
+                f'the expected {totals[0]:+.2f}" E, {totals[1]:+.2f}" N; within the '
+                f'{OFFSET_MATCH_FRACTION:.0%} allowed for poco\'s bookkeeping.'
+            )
+        return True
 
     def _mark(self, correction):
         """

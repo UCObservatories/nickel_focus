@@ -506,3 +506,4 @@ tagging releases, it holds the short commit hash current as of each entry.
 | `85e5ea2` | 2026-12-02 | Move to Target sets poco's object name (`POCOBJNA`, shown by the observer GUI) to the Slew tab's target Name, if there is one. |
 | `9cb2ed3` | 2026-12-02 | The Slew tab's current position shows the actual position in the targets' catalog frame (`POCRAA`/`POCDECA`) instead of poco's observed frame (`POCORAA`/`POCODECA`, 10-20′ away); the object-name check and "Find nearest" use it too, so the name check no longer fails by the frame difference. |
 | (uncommitted) | 2026-12-07 | Interrupt's Log message says it waits for the current step (focus move and exposure), not just the exposure; the behavior is unchanged. |
+| (uncommitted) | 2026-12-07 | "Offset by ..." accepts poco's relative-offset totals within 1% of a large offset (at least 0.05″), logging the difference, and reports an offset that stopped short after about 3 s instead of 60 s. |

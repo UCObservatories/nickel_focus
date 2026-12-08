@@ -365,6 +365,10 @@ class Simulator:
     relative_move_succeeds : :obj:`bool`
         Whether a relative move that starts finishes (``POCOCMD`` to ``0``) or
         fails (``-1``).
+    relative_ra_scale : :obj:`float`
+        The factor by which an RA relative move (``POCRARC``) grows its total
+        (``POCRARCT``), to mimic poco's totals not exactly reproducing a large
+        offset; ``1`` by default.
     mark_folds_offsets : :obj:`bool`
         Whether writing ``POCGDOT`` moves the relative offsets
         (``POCRARCT``/``POCDERET``) into the guider correction
@@ -388,6 +392,7 @@ class Simulator:
         self.relative_move_starts = True
         self.ignored_relative_moves = set()
         self.relative_move_succeeds = True
+        self.relative_ra_scale = 1.
         self.mark_folds_offsets = True
         self.ktl = FakeKTL()
 
@@ -604,7 +609,8 @@ class Simulator:
         """
         ``POCRARC``/``POCDERE`` written (if :attr:`relative_move_starts`, and
         ``name`` isn't in :attr:`ignored_relative_moves`): the total
-        (``POCRARCT``/``POCDERET``) grows by the value, ``POCOCMD`` reads
+        (``POCRARCT``/``POCDERET``) grows by the value (times
+        :attr:`relative_ra_scale` for RA), ``POCOCMD`` reads
         ``1``, then ``0`` (or ``-1``) once waited for, and ``POCOT`` reads
         ``1``, as with any offset applied.  A move written while one is
         under way (``POCOCMD`` still ``1``) merges into it: one ``POCOCMD``
@@ -618,7 +624,8 @@ class Simulator:
         if not self.relative_move_starts or name in self.ignored_relative_moves:
             return
         total = self.keyword(poco, 'POCRARCT' if name == 'POCRARC' else 'POCDERET')
-        self._set(poco, total.name, float(total.value) + float(keyword.value))
+        scale = self.relative_ra_scale if name == 'POCRARC' else 1.
+        self._set(poco, total.name, float(total.value) + scale * float(keyword.value))
         self._update_commanded()
         ocmd = self.keyword(poco, 'POCOCMD')
         if ocmd.value != 1:

@@ -7,6 +7,8 @@ the target centered
 simulated telescope.
 """
 import logging
+import threading
+import time
 
 from astropy.coordinates import Angle
 import numpy as np
@@ -135,14 +137,44 @@ def test_apply_offset_waits_for_a_separate_second_move(fake_telescope):
     # finished: POCOCMD 1 -> 0 -> 1 -> 0.
     fake_telescope.keyword('nickelpoco', 'POCDERE').on_write = None
     telescope = slew.NickelTelescopePointing(NickelPoco())
+    original_watch = telescope.poco.watch_move_start
+    watches = []
+
+    def start_second_move():
+        fake_telescope.keyword('nickelpoco', 'POCDERET').value = _radians(5.)
+        ocmd = fake_telescope.keyword('nickelpoco', 'POCOCMD')
+        ocmd.pending = [0]
+        ocmd.value = 1
+
+    def watch_move_start():
+        event = original_watch()
+        watches.append(event)
+        if len(watches) == 2:  # the first move has ended, North still short
+            threading.Timer(0.2, start_second_move).start()
+        return event
+
+    telescope.poco.watch_move_start = watch_move_start
+    start = time.monotonic()
+    telescope.apply_offset(10., 5.)
+
+    assert len(watches) == 3, 'apply_offset should wait for the second move, then check again'
+    assert telescope.poco.relative_offset() == (pytest.approx(10.), pytest.approx(5.)), \
+        'apply_offset should return once the second move brings the totals to the request'
+    assert time.monotonic() - start < slew.OFFSET_SETTLE, \
+        'the second move should be seen as it starts, not after the settle time'
+
+
+def test_apply_offset_rereads_totals_that_arrive_late(fake_telescope, monkeypatch):
+    # The North total arrives only after the move has ended, with no second
+    # POCOCMD cycle.
+    monkeypatch.setattr(slew, 'OFFSET_SETTLE', 0.1)
+    fake_telescope.keyword('nickelpoco', 'POCDERE').on_write = None
+    telescope = slew.NickelTelescopePointing(NickelPoco())
     original_offset_dec = telescope.poco.offset_dec
 
     def offset_dec_late(north):
         original_offset_dec(north)
-        ocmd = fake_telescope.keyword('nickelpoco', 'POCOCMD')
         derete = fake_telescope.keyword('nickelpoco', 'POCDERET')
-        # The first move ends; the North total and second move arrive only later.
-        ocmd.pending = [0, 1, 0]
         derete.pending = [Angle(north, unit='arcsec').radian]
 
     telescope.poco.offset_dec = offset_dec_late
@@ -164,7 +196,32 @@ def test_apply_offset_waits_for_a_separate_second_move(fake_telescope):
     assert any(abs(north) < 0.05 for _, north in reads[1:]), \
         'the test should have shown apply_offset a short North total first'
     assert reads[-1] == (pytest.approx(10.), pytest.approx(5.)), \
-        'apply_offset should return only once the totals reach the request'
+        'apply_offset should read the totals again after the settle time, and accept them'
+
+
+def test_apply_offset_accepts_poco_bookkeeping_on_a_large_offset(fake_telescope, caplog):
+    # 2026-12-07: -246.67" E, +262.74" N left POCRARCT at -246.73".
+    fake_telescope.relative_ra_scale = 246.73 / 246.67
+    telescope = slew.NickelTelescopePointing(NickelPoco())
+    with caplog.at_level(logging.INFO, logger='nickel_focus'):
+        telescope.apply_offset(-246.67, 262.74)
+
+    assert telescope.poco.relative_offset()[0] == pytest.approx(-246.73), \
+        'the test should have left the RA total 0.06" from the request'
+    messages = [r.getMessage() for r in caplog.records]
+    assert any("within the 1% allowed for poco's bookkeeping" in m for m in messages), \
+        'a match outside the fixed 0.05" tolerance should be logged'
+    assert 'Pointing offset applied; not yet marked centered.' in messages, \
+        'the offset should succeed'
+
+
+def test_apply_offset_keeps_the_fixed_tolerance_for_a_small_offset(fake_telescope, monkeypatch):
+    # 2% of 5" is 0.1", beyond both 1% (0.05") and the 0.05" floor.
+    monkeypatch.setattr(slew, 'OFFSET_SETTLE', 0.1)
+    fake_telescope.relative_ra_scale = 1.02
+    telescope = slew.NickelTelescopePointing(NickelPoco())
+    with pytest.raises(ValueError, match='not the expected'):
+        telescope.apply_offset(5., 0.)
 
 
 def test_apply_offset_skips_an_axis_with_no_offset(fake_telescope):
@@ -230,11 +287,14 @@ def test_apply_offset_stops_if_the_move_does_not_start(fake_telescope, monkeypat
 
 
 def test_apply_offset_raises_if_an_axis_is_not_applied(fake_telescope, monkeypatch):
-    monkeypatch.setattr(slew, 'OFFSET_TIMEOUT', 0.3)
+    monkeypatch.setattr(slew, 'OFFSET_SETTLE', 0.1)
     fake_telescope.ignored_relative_moves = {'POCDERE'}
     telescope = slew.NickelTelescopePointing(NickelPoco())
+    start = time.monotonic()
     with pytest.raises(ValueError, match='not the expected'):
         telescope.apply_offset(12., 4.)
+    assert time.monotonic() - start < slew.OFFSET_TIMEOUT / 10, \
+        'a stopped telescope should be given only the settle time, not the whole timeout'
     assert fake_telescope.on_target_marks == 0, 'an incomplete offset must not be marked'
 
 

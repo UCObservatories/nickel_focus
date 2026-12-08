@@ -238,6 +238,8 @@ End errors range from −0.21 to +0.26 units (GUI and ours alike).
 | `SLEW_ON_TARGET_TIMEOUT` | 10 s | POCOT 0 within ±0.25 s of POCOCMD 0 | 10 s (keep). |
 | `OFFSET_START_TIMEOUT` | 2 s | 0.04–0.37 s | 2 s (keep). |
 | `OFFSET_TIMEOUT` | 30 s | ≤7.7 s for 5–10″; 19.9 s for 320″ (Part 3 dry run) | **60 s.** Raised after the dry run: move time grows with size, and "Offset by…" can send up to 300″ (`MAX_POINTING_OFFSET`). |
+| `OFFSET_MATCH` | 0.05″ | exact for 5–10″ | **1% of the move or expected total, at least 0.05″** (`OFFSET_MATCH_FRACTION`), changed 2026-12-07. On sky, −246.67″ E with +262.74″ N read back POCRARCT = −246.73″; the offset was good, but the 0.05″ check failed it. |
+| `OFFSET_SETTLE` (new) | — | moves start within 0.4 s | **3 s**, added 2026-12-07. Once a move stops short, wait only this long for a separate second move, not the rest of `OFFSET_TIMEOUT` (the failure above took the full 60 s). |
 | `MARK_TIMEOUT` | 5 s | ≤0.1 s | 5 s (keep). |
 | `MARK_ON_TARGET_TIMEOUT` | 30 s | 5.0–5.4 s | 30 s (keep). |
 | Focus relock (`Focus.set_to`) | 30 s | 5.5–9.9 s (up to 16 units) | 30 s (keep); about 0.4 s per unit plus 3 s, so 30 s covers about 65 units. |
