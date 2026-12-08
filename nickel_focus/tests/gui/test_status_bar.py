@@ -8,7 +8,7 @@ def test_quit_button_then_indicators_in_order(qapp):
     widgets = [layout.itemAt(i).widget() for i in range(layout.count())]
 
     assert widgets[0] is bar.quit_button, 'Quit should come first'
-    assert [w.text() for w in widgets[1:]] == ['Slew', 'Track', 'On Target', 'Focus', 'Exp'], \
+    assert [w.text() for w in widgets[1:]] == ['Slew', 'Track', 'On Target', 'Focus —', 'Exp'], \
         'the indicators should follow Quit, in the requested order'
 
 
@@ -36,8 +36,27 @@ def test_set_indicator_without_text_restores_the_default(qapp):
 
     bar.set_indicator('focus', 'error')
 
-    assert bar.indicators['focus'].text() == 'Focus', \
+    assert bar.indicators['focus'].text() == 'Focus —', \
         'with no text, the indicator should show its name'
+
+
+def test_focus_value_does_not_move_the_indicators(qapp):
+    bar = StatusBar()
+    bar.resize(800, bar.sizeHint().height())
+    bar.show()
+    qapp.processEvents()
+    before = {key: indicator.geometry() for key, indicator in bar.indicators.items()}
+
+    bar.set_indicator('focus', 'ok', 'Focus 334.1')
+    qapp.processEvents()
+
+    after = {key: indicator.geometry() for key, indicator in bar.indicators.items()}
+    assert after == before, \
+        'the Focus indicator should reserve room for its value, so no indicator moves'
+    label = bar.indicators['focus'].label
+    assert label.width() >= label.fontMetrics().horizontalAdvance('Focus 334.1'), \
+        'the focus value should fit in the reserved room'
+    bar.close()
 
 
 def test_quit_button_emits_quit_requested(qapp):

@@ -905,7 +905,7 @@ def test_status_indicators_are_red_without_ktl(qapp):
         'without ktl, neither service should be connected'
     assert set(_indicator_states(window).values()) == {'error'}, \
         'every indicator should be red without a ktl connection'
-    assert window.status_bar.indicators['focus'].text() == 'Focus', \
+    assert window.status_bar.indicators['focus'].text() == 'Focus —', \
         'with no focus value to show, the Focus indicator keeps its default text'
 
 
@@ -944,7 +944,7 @@ def test_status_indicators_start_at_the_keyword_values(qapp, fake_hardware):
     assert _indicator_states(window) == {
         'movement': 'ok', 'track': 'warn', 'target': 'warn', 'focus': 'ok', 'exp': 'warn',
     }, 'each indicator should start at its keyword value'
-    assert window.status_bar.indicators['focus'].text() == '345.2', \
+    assert window.status_bar.indicators['focus'].text() == 'Focus 345.2', \
         'the Focus indicator should show the current focus value'
 
 
@@ -965,7 +965,7 @@ def test_status_indicators_follow_broadcasts(qapp, fake_hardware):
     states = _indicator_states(window)
     assert states['movement'] == 'error', 'disabled movement should turn the Slew indicator red'
     assert states['exp'] == 'warn', 'an exposure in progress should turn the Exp indicator yellow'
-    assert window.status_bar.indicators['focus'].text() == '352.1', \
+    assert window.status_bar.indicators['focus'].text() == 'Focus 352.1', \
         'the Focus indicator should follow the focus value'
 
 

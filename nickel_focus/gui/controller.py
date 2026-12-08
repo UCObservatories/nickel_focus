@@ -1240,7 +1240,9 @@ class Controller(QtCore.QObject):
         - **Track** -- ``nickelpoco.POCTRCK``.
         - **On Target** -- ``nickelpoco.POCOT``.
         - **Focus** -- ``nickelpoco.POCSECLK`` (the secondary's lock) sets the
-          color; the text is the current focus value, ``nickelpoco.POCSECPA``.
+          color; the text gives the current focus value,
+          ``nickelpoco.POCSECPA``, e.g. ``Focus 345.2`` (``Focus —`` until there is
+          a value, as without a connection).
         - **Exp** -- ``nscicam.EXPSTATE``.
 
         An indicator with no value yet (including when its service isn't
@@ -1344,9 +1346,9 @@ def _expstate_state(value):
 
 
 def _focus_text(value):
-    """``POCSECPA``: the Focus indicator's text, e.g. ``'345.2'``, or None if unknown."""
+    """``POCSECPA``: the Focus indicator's text, e.g. ``'Focus 345.2'``, or None if unknown."""
     try:
-        return f'{float(value):.1f}'
+        return f'Focus {float(value):.1f}'
     except (TypeError, ValueError):
         return None
 

@@ -18,6 +18,10 @@ class StatusIndicator(QtWidgets.QWidget):
     ----------
     text : :obj:`str`
         The initial text.
+    reserve : :obj:`str`, optional
+        Text whose width the label always keeps, however short its own text,
+        so a changing text (e.g. a value that appears once connected) doesn't
+        shift the indicators.  A longer text still widens the label.
     parent : :class:`PySide6.QtWidgets.QWidget`, optional
         Passed through to the base :class:`PySide6.QtWidgets.QWidget`
         constructor.
@@ -30,7 +34,7 @@ class StatusIndicator(QtWidgets.QWidget):
         The text.
     """
 
-    def __init__(self, text, parent=None):
+    def __init__(self, text, reserve=None, parent=None):
         super().__init__(parent)
         # Sized to the text's font, so the circle scales with it (e.g. on a
         # display with a larger default font); kept even so it's round.
@@ -38,6 +42,8 @@ class StatusIndicator(QtWidgets.QWidget):
         self.dot = QtWidgets.QLabel()
         self.dot.setFixedSize(diameter, diameter)
         self.label = QtWidgets.QLabel(text)
+        if reserve is not None:
+            self.label.setMinimumWidth(self.label.fontMetrics().horizontalAdvance(reserve))
 
         layout = QtWidgets.QHBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
@@ -98,6 +104,12 @@ class StatusBar(QtWidgets.QWidget):
         Each indicator's key (as passed to
         :meth:`~nickel_focus.gui.views.status_bar.StatusBar.set_indicator`)
         mapped to its default text, in display order.
+    RESERVED : :obj:`dict`
+        For an indicator whose text changes width, the text whose width it
+        always keeps (see
+        :class:`~nickel_focus.gui.views.status_bar.StatusIndicator`): Focus
+        reserves room for a three-digit focus value, so the indicators don't
+        move when the value appears or changes.
     STATE_COLORS : :obj:`dict`
         Each indicator state mapped to its circle's color.
     """
@@ -107,8 +119,12 @@ class StatusBar(QtWidgets.QWidget):
         'movement': 'Slew',
         'track': 'Track',
         'target': 'On Target',
-        'focus': 'Focus',
+        'focus': 'Focus —',
         'exp': 'Exp',
+    }
+
+    RESERVED = {
+        'focus': 'Focus 999.9',
     }
 
     STATE_COLORS = {
@@ -131,7 +147,7 @@ class StatusBar(QtWidgets.QWidget):
 
         self.indicators = {}
         for key, text in self.INDICATORS.items():
-            indicator = StatusIndicator(text)
+            indicator = StatusIndicator(text, reserve=self.RESERVED.get(key))
             self.indicators[key] = indicator
             # Equal stretch factors share the row's leftover width evenly,
             # so the indicators stay the same width as one another.
