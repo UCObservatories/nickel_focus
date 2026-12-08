@@ -1,6 +1,7 @@
 
 from dataclasses import dataclass, replace
 from pathlib import Path
+import re
 
 from astropy.io import fits
 from astropy.visualization import ImageNormalize, ZScaleInterval, LinearStretch
@@ -450,6 +451,42 @@ def exposure_object_name(path):
     except OSError:
         return None
     return None if value is None or str(value).strip() == '' else str(value).strip()
+
+
+OBJECT_FOCUS = re.compile(r'focus=\s*([-+]?\d+(?:\.\d*)?)\s*$')
+"""
+The focus value at the end of an exposure's ``OBJECT``, as
+:meth:`FocusSequence.exposure_object` writes it (e.g.
+``'Focusing03: focus=345.0'``).
+"""
+
+
+def object_focus(object_name):
+    """
+    The focus value recorded at the end of an object name (see
+    :data:`OBJECT_FOCUS`), or None if it has none.
+
+    Parameters
+    ----------
+    object_name : :obj:`str` or None
+        The object name, e.g. ``'Focusing03: focus=345.0'``.
+
+    Returns
+    -------
+    :obj:`float` or None
+    """
+    if object_name is None:
+        return None
+    match = OBJECT_FOCUS.search(object_name)
+    return None if match is None else float(match.group(1))
+
+
+def exposure_focus(path):
+    """
+    The focus value recorded in a FITS file's ``OBJECT`` (see
+    :func:`object_focus`), or None if it has none or the file can't be read.
+    """
+    return object_focus(exposure_object_name(path))
 
 
 def exposure_binning(path):

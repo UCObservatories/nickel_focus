@@ -31,6 +31,8 @@ def _configure_replay_tab(panel, focus_sweep):
     panel.replay_datadir_edit.setText(str(focus_sweep['datadir']))
     panel.replay_prefix_edit.setText(focus_sweep['prefix'])
     panel.replay_suffix_edit.setText(focus_sweep['suffix'])
+    # The sweep's files record no focus in their OBJECT: enter the grid.
+    panel.replay_focus_source_choice.set_current(panel.REPLAY_FOCUS_ENTRY)
     panel.replay_obsnum_spin.setValue(focus_sweep['obsnum'])
     panel.replay_start_spin.setValue(int(focus_sweep['focus_values'][0]))
     panel.replay_step_spin.setValue(

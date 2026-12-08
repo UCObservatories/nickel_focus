@@ -347,16 +347,27 @@ to</b> value.  Moves made from another GUI (e.g., POCO) don't clear anything; cl
 
 <p> The <b>Replay Tab</b> allows you to load and re-analyze a focus sequence
 that is already on disk.  At the left, enter the <b>Data directory</b> (or use
-<b>Browse…</b>), the file name <b>Prefix</b>, and <b>Suffix</b>, and the
-<b>Obsnum</b> for the <i>first</i> exposure in the sequence.  At the right,
-enter the <b>Start focus</b>, <b>Step size</b>, and <b>Number of steps</b> the
-sequence was taken with (you will need to note these in the observing log; they
-are <i>not</i> kept in the file headers).  Once these values are set, click 
-<b>Load</b> to reload the sequence and redo the FHWM analysis.  The exposures
-are expected to be numbered consecutively, starting at <b>Obsnum</b>; i.e., when
-using this "Replay" option with data taken with the <b>Auto Tab</b>, you should
-start the sequence where the focus value begins to increment sequentially (which
-may or may not be possible).  The results are displayed exactly as for a live
+<b>Browse…</b>) and the file name <b>Prefix</b> and <b>Suffix</b>.  At the
+right, choose where the focus values come from with <b>Get focus from</b>:
+<ul>
+<li><b>File OBJECT</b> (the default): each exposure's focus value is read from
+its object name (the <b>OBJECT</b> header keyword), which the Focus GUI records
+as, e.g., <b>Focusing03: focus=345.0</b>.  Enter the <b>Obsnum Start</b> and
+<b>End</b> of the sequence; every exposure between them is loaded.  The focus
+values may be in any order, so this works for sequences taken with the <b>Auto
+Tab</b>.  If an exposure's object name has no focus value, nothing is loaded and
+the <b>Log Tab</b> names the file.</li>
+<li><b>Entry</b>: enter the <b>Obsnum Start</b> of the first exposure, and the
+<b>Start focus</b>, <b>Step size</b>, and <b>Number of steps</b> the sequence was
+taken with (note these in the observing log).  Use this for exposures whose
+object names don't record the focus.  The focus values must increase by
+<b>Step size</b> from one exposure to the next, so for a sequence taken with
+the <b>Auto Tab</b>, start where the focus begins to increase steadily (which may
+or may not be possible).</li>
+</ul>
+The fields that don't apply to your choice are grayed out.  The exposures are
+expected to be numbered consecutively.  Click <b>Load</b> to reload the
+sequence and redo the FWHM analysis.  The results are displayed exactly as for a live
 sequence, and the <b>a</b>, <b>d</b>, and <b>m</b> keys work exactly the same.
 (Note the <b>Replay Tab</b> was used to construct Figure 4.)  <b>Clear</b>,
 beside <b>Load</b>, clears the images and measurements.  A <b>Single Tab</b>

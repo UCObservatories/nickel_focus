@@ -389,3 +389,39 @@ def test_reanalyze_covers_added_results(focus_sweep):
         'reanalysis should remeasure every added exposure'
     assert seq.img_quality == pytest.approx([r.fwhm for r in results]), \
         'remeasuring with the same method should give the same image quality'
+
+
+# -- focus values recorded in OBJECT ------------------------------------------------
+
+@pytest.mark.parametrize('object_name, expected', [
+    ('Focusing03: focus=345.0', 345.),
+    ('Pointing12: focus=352', 352.),
+    ('A long name shortened...: focus=-3.5', -3.5),
+    ('unknown: focus=340.0  ', 340.),
+    ('Focusing03', None),
+    ('focus=abc', None),
+    ('', None),
+    (None, None),
+])
+def test_object_focus(object_name, expected):
+    assert focus.object_focus(object_name) == expected, \
+        f'the focus recorded in {object_name!r} should be {expected!r}'
+
+
+def test_object_focus_matches_what_exposures_record():
+    seq = focus.FocusSequence()
+    seq._focus = type('FakeFocus', (), {'current': 347.26})()
+    seq.object_name = 'Focusing03'
+
+    assert focus.object_focus(seq.exposure_object()) == pytest.approx(347.3), \
+        'the focus written to OBJECT should read back, to one decimal place'
+
+
+def test_exposure_focus_reads_the_header(tmp_path):
+    named = _fits_with(tmp_path, 'named.fits', OBJECT='Pointing12: focus=345.0')
+    plain = _fits_with(tmp_path, 'plain.fits', OBJECT='Pointing12')
+
+    assert focus.exposure_focus(named) == 345., 'the focus should be read from OBJECT'
+    assert focus.exposure_focus(plain) is None, 'an OBJECT without a focus should give None'
+    assert focus.exposure_focus(tmp_path / 'missing.fits') is None, \
+        'an unreadable file should give None'

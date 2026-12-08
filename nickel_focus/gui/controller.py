@@ -332,15 +332,40 @@ class Controller(QtCore.QObject):
         """
         Build a :class:`~nickel_focus.focus.ArchiveFocusSequence` from the
         Replay tab's ``config``, or raise.
+
+        The exposures are ``{prefix}{obsnum}{suffix}`` in ``datadir``.  With
+        ``focus_source`` ``'object'``, they are ``obsnum`` to ``obsnum_end``,
+        and each one's focus value is read from its ``OBJECT`` (see
+        :func:`~nickel_focus.focus.exposure_focus`); with ``'entry'``, there
+        are ``nstep``, from ``obsnum``, at the focus grid ``start``, ``step``.
+
+        Raises
+        ------
+        ValueError
+            Raised if ``obsnum_end`` is before ``obsnum``, or an exposure's
+            ``OBJECT`` records no focus value.
+        FileNotFoundError
+            Raised if any exposure is missing.
         """
-        # GridFocusSequence is only used here for its focus-value
-        # arithmetic (matches focus.py's own CLI archive-mode path), so
-        # it's built without the services, keeping it from touching
-        # hardware.
-        grid = focus.GridFocusSequence(config['start'], config['step'], nstep=config['nstep'])
+        if config['focus_source'] == 'object':
+            if config['obsnum_end'] < config['obsnum']:
+                raise ValueError(
+                    f"the ending Obsnum ({config['obsnum_end']}) is before the starting one "
+                    f"({config['obsnum']})"
+                )
+            obsnums = range(config['obsnum'], config['obsnum_end'] + 1)
+        else:
+            # GridFocusSequence is only used here for its focus-value
+            # arithmetic (matches focus.py's own CLI archive-mode path), so
+            # it's built without the services, keeping it from touching
+            # hardware.
+            grid = focus.GridFocusSequence(
+                config['start'], config['step'], nstep=config['nstep']
+            )
+            obsnums = range(config['obsnum'], config['obsnum'] + grid.nstep)
         expected_files = [
-            config['datadir'] / f"{config['prefix']}{config['obsnum'] + i}{config['suffix']}"
-            for i in range(grid.nstep)
+            config['datadir'] / f"{config['prefix']}{obsnum}{config['suffix']}"
+            for obsnum in obsnums
         ]
         missing = [f for f in expected_files if not f.is_file()]
         if len(missing) > 0:
@@ -348,7 +373,17 @@ class Controller(QtCore.QObject):
                 'Expected to find the following files, but they are not available: '
                 + ', '.join(str(f) for f in missing)
             )
-        return focus.ArchiveFocusSequence(list(grid.target_focus), expected_files)
+        if config['focus_source'] == 'entry':
+            return focus.ArchiveFocusSequence(list(grid.target_focus), expected_files)
+        focus_values = [focus.exposure_focus(f) for f in expected_files]
+        unknown = [f.name for f, value in zip(expected_files, focus_values) if value is None]
+        if unknown:
+            raise ValueError(
+                'no focus value (ending ": focus=<value>") in the OBJECT of '
+                + ', '.join(unknown)
+                + '; choose "Entry" under "Get focus from" and enter the focus values instead'
+            )
+        return focus.ArchiveFocusSequence(focus_values, expected_files)
 
     def reanalyze(self):
         """

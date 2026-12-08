@@ -596,6 +596,12 @@ class FocusControlPanel(QtWidgets.QWidget):
     NO_POINTING_OFFSET = 'Offset by —'
     """The pointing-offset button's label while no offset is pending."""
 
+    REPLAY_FOCUS_OBJECT = 'File OBJECT'
+    """The Replay tab's focus source that reads each exposure's ``OBJECT`` (the default)."""
+
+    REPLAY_FOCUS_ENTRY = 'Entry'
+    """The Replay tab's focus source that takes the focus grid as entered."""
+
     NO_CURRENT_FOCUS = 'Focus —'
     """The Single tab's current-focus label while there is no focus value."""
 
@@ -671,9 +677,10 @@ class FocusControlPanel(QtWidgets.QWidget):
             self.auto_start_spin, self.auto_step_spin, self.auto_maxsteps_spin,
             self.auto_exptime_spin, self.auto_speed_choice, self.auto_binning_choice,
             self.replay_datadir_edit, self.replay_browse_button, self.replay_prefix_edit,
-            self.replay_suffix_edit, self.replay_obsnum_spin, self.replay_start_spin,
-            self.replay_step_spin, self.replay_nstep_spin,
+            self.replay_suffix_edit, self.replay_obsnum_spin, self.replay_focus_source_choice,
         ]
+        # The Replay fields that apply to only one focus source (see
+        # _update_replay_fields) are enabled there instead.
         # The "go" buttons on the five actionable tabs, disabled while
         # anything is running.
         self._acquire_buttons = [
@@ -696,6 +703,7 @@ class FocusControlPanel(QtWidgets.QWidget):
         layout = QtWidgets.QVBoxLayout(self)
         layout.addWidget(self.tabs)
         layout.setContentsMargins(0, 0, 0, 0)
+        self._update_replay_fields()
 
     # -- widget construction ----------------------------------------------
 
@@ -1014,9 +1022,14 @@ class FocusControlPanel(QtWidgets.QWidget):
     def _build_replay_tab(self):
         """
         Build the Replay tab as two side-by-side sub-panels -- on-disk file
-        input (data directory, filename fields), the focus grid describing the
-        sequence to replay -- with "Load" and "Clear" below both, spanning the
-        full tab width.
+        input (data directory, file name prefix and suffix), and the sequence
+        to replay: where its focus values come from ("Get focus from:",
+        "File OBJECT" -- each exposure's ``OBJECT`` -- or "Entry"), its
+        observation numbers ("Obsnum Start:" and "End:"), and the focus grid
+        ("Start focus:", "Step size:", "Number of steps:") -- with "Load" and
+        "Clear" below both, spanning the full tab width.  Which fields apply
+        depends on the focus source; see
+        :meth:`~nickel_focus.gui.views.focus_control_panel.FocusControlPanel._update_replay_fields`.
         """
         self.replay_datadir_edit = QtWidgets.QLineEdit('.')
         self.replay_browse_button = QtWidgets.QPushButton('Browse…')
@@ -1024,6 +1037,12 @@ class FocusControlPanel(QtWidgets.QWidget):
         self.replay_prefix_edit = QtWidgets.QLineEdit('n')
         self.replay_suffix_edit = QtWidgets.QLineEdit('.fits')
         self.replay_obsnum_spin = _int_spin(0, 999999, 0)
+        self.replay_obsnum_end_spin = _int_spin(0, 999999, 4)
+        self.replay_obsnum_end_label = QtWidgets.QLabel('End:')
+        self.replay_focus_source_choice = RadioChoice(
+            [self.REPLAY_FOCUS_OBJECT, self.REPLAY_FOCUS_ENTRY]
+        )
+        self.replay_focus_source_choice.chosen.connect(self._update_replay_fields)
         self.replay_start_spin = _int_spin(165, 500, 340)
         self.replay_step_spin = _int_spin(1, 100, 5)
         self.replay_nstep_spin = _int_spin(3, 100, 5)
@@ -1041,17 +1060,23 @@ class FocusControlPanel(QtWidgets.QWidget):
         filename_form = QtWidgets.QFormLayout()
         filename_form.addRow('Prefix:', self.replay_prefix_edit)
         filename_form.addRow('Suffix:', self.replay_suffix_edit)
-        filename_form.addRow('Obsnum:', self.replay_obsnum_spin)
         file_layout.addLayout(filename_form)
         file_group = QtWidgets.QGroupBox()
         file_group.setLayout(file_layout)
         _tighten_margins(file_group)
 
+        obsnum_row = QtWidgets.QHBoxLayout()
+        obsnum_row.addWidget(self.replay_obsnum_spin, 1)
+        obsnum_row.addWidget(self.replay_obsnum_end_label)
+        obsnum_row.addWidget(self.replay_obsnum_end_spin, 1)
         focus_rows = [
+            ('Get focus from:', self.replay_focus_source_choice),
+            ('Obsnum Start:', obsnum_row),
             ('Start focus:', self.replay_start_spin),
             ('Step size:', self.replay_step_spin),
             ('Number of steps:', self.replay_nstep_spin),
         ]
+        self._replay_focus_group = _group_box(focus_rows)
 
         self.replay_load_button = QtWidgets.QPushButton('Load')
         self.replay_load_button.clicked.connect(self.startRequested.emit)
@@ -1059,7 +1084,7 @@ class FocusControlPanel(QtWidgets.QWidget):
 
         columns = QtWidgets.QHBoxLayout()
         columns.addWidget(file_group, 1)
-        columns.addWidget(_group_box(focus_rows), 1)
+        columns.addWidget(self._replay_focus_group, 1)
 
         layout = QtWidgets.QVBoxLayout()
         layout.addLayout(columns)
@@ -1115,7 +1140,12 @@ class FocusControlPanel(QtWidgets.QWidget):
             'camera.<br><br>'
             '<b>Grid</b> — step through an evenly spaced focus grid.<br>'
             '<b>Auto</b> — adaptively search for the best focus.<br>'
-            '<b>Replay</b> — reprocess an existing set of exposures from disk.<br>'
+            '<b>Replay</b> — reprocess an existing set of exposures from disk, '
+            'numbered consecutively from Obsnum Start. With "File OBJECT", '
+            'each focus value is read from the exposure\'s object name (as '
+            'this GUI records it, e.g. "Focusing03: focus=345.0"), up to '
+            'Obsnum End; with "Entry", enter the focus grid the sequence was '
+            'taken with instead.<br>'
             '<b>Log</b> — the log, as shown in the terminal.<br><br>'
             '<b>Source selection</b> — the brightest star is measured '
             "automatically by default (see the Log for its coordinates); "
@@ -1245,11 +1275,14 @@ class FocusControlPanel(QtWidgets.QWidget):
                 'maxsteps': self.auto_maxsteps_spin.value(),
             }
         if tab is self.replay_tab:
+            source = self.replay_focus_source_choice.current()
             return {
                 'datadir': Path(self.replay_datadir_edit.text()),
                 'prefix': self.replay_prefix_edit.text(),
                 'suffix': self.replay_suffix_edit.text(),
+                'focus_source': 'object' if source == self.REPLAY_FOCUS_OBJECT else 'entry',
                 'obsnum': self.replay_obsnum_spin.value(),
+                'obsnum_end': self.replay_obsnum_end_spin.value(),
                 'start': self.replay_start_spin.value(),
                 'step': self.replay_step_spin.value(),
                 'nstep': self.replay_nstep_spin.value(),
@@ -1368,6 +1401,24 @@ class FocusControlPanel(QtWidgets.QWidget):
         for button in self._interrupt_buttons:
             button.setEnabled(running)
         self._update_offset_button()
+        self._update_replay_fields()
+
+    def _update_replay_fields(self, *_):
+        """
+        Enable only the Replay fields that apply to its focus source, and none
+        while anything is running: with "File OBJECT", the ending Obsnum (the
+        focus values are read from the exposures); with "Entry", the focus
+        grid (start focus, step size, number of steps, which also give the
+        number of exposures).  Also the slot for the focus source's
+        :attr:`RadioChoice.chosen`.
+        """
+        entry = self.replay_focus_source_choice.current() == self.REPLAY_FOCUS_ENTRY
+        form = self._replay_focus_group.layout()
+        for spin in (self.replay_start_spin, self.replay_step_spin, self.replay_nstep_spin):
+            spin.setEnabled(entry and not self._running)
+            form.labelForField(spin).setEnabled(entry and not self._running)
+        for widget in (self.replay_obsnum_end_spin, self.replay_obsnum_end_label):
+            widget.setEnabled(not entry and not self._running)
 
     def show_pointing_offset(self, text):
         """

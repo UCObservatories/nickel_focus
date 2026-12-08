@@ -4,6 +4,7 @@ from pathlib import Path
 import types
 
 from astropy.coordinates import Angle
+from astropy.io import fits
 import numpy as np
 import pytest
 
@@ -24,6 +25,8 @@ def _configure_replay_tab(panel, focus_sweep):
     panel.replay_datadir_edit.setText(str(focus_sweep['datadir']))
     panel.replay_prefix_edit.setText(focus_sweep['prefix'])
     panel.replay_suffix_edit.setText(focus_sweep['suffix'])
+    # The sweep's files record no focus in their OBJECT: enter the grid.
+    panel.replay_focus_source_choice.set_current(panel.REPLAY_FOCUS_ENTRY)
     panel.replay_obsnum_spin.setValue(focus_sweep['obsnum'])
     panel.replay_start_spin.setValue(int(focus_sweep['focus_values'][0]))
     panel.replay_step_spin.setValue(
@@ -103,6 +106,84 @@ def test_start_focus_sequence_runs_to_completion_for_archive(qapp, focus_sweep):
     best_focus = round(focus_sweep['best_focus'])
     assert window.control_panel.single_focus_spin.value() == pytest.approx(best_focus, abs=5), \
         'the Single tab should default to the fitted best focus'
+
+
+def _record_focus_in_object(focus_sweep, order=None):
+    """
+    Write each sweep file's focus into its OBJECT, as the camera records it;
+    with ``order``, renumber the files so they were taken in that order of
+    the sweep's focus values (e.g. as an Auto sequence takes them).
+    """
+    files, values = focus_sweep['files'], focus_sweep['focus_values']
+    order = range(len(files)) if order is None else order
+    data = [fits.getdata(files[i]) for i in order]
+    for path, frame, i in zip(files, data, order):
+        header = fits.Header()
+        header['OBJECT'] = f'Focusing03: focus={values[i]:.1f}'
+        fits.writeto(path, frame, header=header, overwrite=True)
+    return [values[i] for i in order]
+
+
+def _object_name_replay(focus_sweep):
+    window, controller = _make_controller(focus_sweep)
+    panel = window.control_panel
+    panel.replay_focus_source_choice.set_current(panel.REPLAY_FOCUS_OBJECT)
+    panel.replay_obsnum_end_spin.setValue(focus_sweep['obsnum'] + len(focus_sweep['files']) - 1)
+    # A grid that matches nothing: it must be ignored.
+    panel.replay_start_spin.setValue(200)
+    panel.replay_step_spin.setValue(1)
+    panel.replay_nstep_spin.setValue(3)
+    return window, controller
+
+
+def test_replay_reads_the_focus_from_object(qapp, focus_sweep):
+    taken = _record_focus_in_object(focus_sweep, order=[2, 3, 1, 0, 4])  # out of order
+    window, controller = _object_name_replay(focus_sweep)
+
+    controller.start_focus_sequence()
+    _wait_for_focus_worker(controller)
+
+    assert controller.focus_sequence.observed_focus == taken, \
+        "each exposure's focus should come from its OBJECT, in the order taken"
+    assert len(window.curve_panel._results) == len(focus_sweep['files']), \
+        'every exposure from Obsnum Start to End should be replayed'
+    assert window.control_panel.single_focus_spin.value() == pytest.approx(
+        focus_sweep['best_focus'], abs=5), 'the fit should recover the best focus'
+
+
+def test_replay_refuses_exposures_without_a_focus_in_object(qapp, focus_sweep):
+    window, controller = _object_name_replay(focus_sweep)  # the files have no OBJECT
+
+    controller.start_focus_sequence()
+
+    assert controller.focus_worker is None, 'nothing should be replayed'
+    text = _log_text(window)
+    assert 'no focus value' in text and focus_sweep['files'][0].name in text, \
+        'the files without a focus should be named'
+    assert 'choose "Entry"' in text, 'the observer should be pointed to "Entry"'
+
+
+def test_replay_refuses_an_end_before_the_start(qapp, focus_sweep):
+    _record_focus_in_object(focus_sweep)
+    window, controller = _object_name_replay(focus_sweep)
+    window.control_panel.replay_obsnum_end_spin.setValue(focus_sweep['obsnum'] - 1)
+
+    controller.start_focus_sequence()
+
+    assert controller.focus_worker is None, 'nothing should be replayed'
+    assert 'is before the starting one' in _log_text(window), 'the mistake should be reported'
+
+
+def test_replay_reports_missing_files_up_to_the_end(qapp, focus_sweep):
+    _record_focus_in_object(focus_sweep)
+    window, controller = _object_name_replay(focus_sweep)
+    window.control_panel.replay_obsnum_end_spin.setValue(focus_sweep['obsnum'] + 6)
+
+    controller.start_focus_sequence()
+
+    assert controller.focus_worker is None, 'nothing should be replayed'
+    assert f"{focus_sweep['prefix']}{focus_sweep['obsnum'] + 6}" in _log_text(window), \
+        'the missing files should be named'
 
 
 def test_archive_sequence_never_uses_hardware(qapp, focus_sweep, fake_hardware):

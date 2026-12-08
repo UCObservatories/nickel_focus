@@ -49,8 +49,8 @@ def test_number_entry_boxes_have_no_increment_buttons(qapp):
         panel.grid_exptime_spin,
         panel.auto_start_spin, panel.auto_step_spin, panel.auto_maxsteps_spin,
         panel.auto_exptime_spin,
-        panel.replay_obsnum_spin, panel.replay_start_spin, panel.replay_step_spin,
-        panel.replay_nstep_spin,
+        panel.replay_obsnum_spin, panel.replay_obsnum_end_spin, panel.replay_start_spin,
+        panel.replay_step_spin, panel.replay_nstep_spin,
     )
     for spin_box in spin_boxes:
         assert spin_box.buttonSymbols() == QtWidgets.QAbstractSpinBox.ButtonSymbols.NoButtons, \
@@ -122,19 +122,100 @@ def test_get_focus_sequence_config_for_replay(qapp):
     panel.replay_prefix_edit.setText('x')
     panel.replay_suffix_edit.setText('.fit')
     panel.replay_obsnum_spin.setValue(1234)
+    panel.replay_obsnum_end_spin.setValue(1240)
     panel.replay_start_spin.setValue(300)
     panel.replay_step_spin.setValue(2)
     panel.replay_nstep_spin.setValue(7)
 
-    assert panel.get_focus_sequence_config() == {
+    expected = {
         'datadir': Path('/tmp/some/dir'),
         'prefix': 'x',
         'suffix': '.fit',
+        'focus_source': 'object',
         'obsnum': 1234,
+        'obsnum_end': 1240,
         'start': 300,
         'step': 2,
         'nstep': 7,
-    }, "the Replay tab's configuration should match its fields"
+    }
+    assert panel.get_focus_sequence_config() == expected, \
+        "the Replay tab's configuration should match its fields, reading focus from OBJECT"
+    panel.replay_focus_source_choice.set_current(panel.REPLAY_FOCUS_ENTRY)
+    assert panel.get_focus_sequence_config() == {**expected, 'focus_source': 'entry'}, \
+        'choosing "Entry" should be reported as the focus source'
+
+
+def _replay_enabled(panel):
+    return {
+        'obsnum': panel.replay_obsnum_spin.isEnabled(),
+        'end': panel.replay_obsnum_end_spin.isEnabled(),
+        'start': panel.replay_start_spin.isEnabled(),
+        'step': panel.replay_step_spin.isEnabled(),
+        'nstep': panel.replay_nstep_spin.isEnabled(),
+    }
+
+
+def test_replay_focus_source_defaults_to_object_name(qapp):
+    panel = FocusControlPanel()
+
+    assert panel.replay_focus_source_choice.options() == ['File OBJECT', 'Entry'], \
+        'the focus source should offer "File OBJECT" and "Entry", in that order'
+    assert panel.replay_focus_source_choice.current() == 'File OBJECT', \
+        '"File OBJECT" should be chosen by default'
+    assert _replay_enabled(panel) == {
+        'obsnum': True, 'end': True, 'start': False, 'step': False, 'nstep': False,
+    }, 'with "File OBJECT", both Obsnums apply and the focus grid is grayed out'
+
+
+def test_replay_entry_enables_the_focus_grid(qapp):
+    panel = FocusControlPanel()
+
+    panel.replay_focus_source_choice.button('Entry').click()
+
+    assert _replay_enabled(panel) == {
+        'obsnum': True, 'end': False, 'start': True, 'step': True, 'nstep': True,
+    }, 'with "Entry", the focus grid and only the starting Obsnum apply'
+    panel.replay_focus_source_choice.button('File OBJECT').click()
+    assert _replay_enabled(panel)['end'] and not _replay_enabled(panel)['start'], \
+        'choosing "File OBJECT" again should restore its fields'
+
+
+def test_replay_fields_are_disabled_while_running_and_restored_after(qapp):
+    panel = FocusControlPanel()
+
+    panel.set_running(True)
+    assert not any(_replay_enabled(panel).values()), \
+        'every Replay field should be disabled while running'
+    assert not panel.replay_focus_source_choice.isEnabled(), \
+        'the focus source should be disabled while running'
+    panel.set_running(False)
+    assert _replay_enabled(panel) == {
+        'obsnum': True, 'end': True, 'start': False, 'step': False, 'nstep': False,
+    }, 'after running, only the fields for the focus source should be enabled again'
+
+
+def test_replay_obsnums_sit_between_the_focus_source_and_the_grid(qapp):
+    panel = FocusControlPanel()
+    form = panel.replay_start_spin.parentWidget().layout()
+
+    rows = {
+        name: form.getWidgetPosition(widget)[0]
+        for name, widget in (('source', panel.replay_focus_source_choice),
+                             ('start', panel.replay_start_spin))
+    }
+    obsnum_row = next(
+        row for row in range(form.rowCount())
+        if form.itemAt(row, QtWidgets.QFormLayout.ItemRole.FieldRole) is not None
+        and form.itemAt(row, QtWidgets.QFormLayout.ItemRole.FieldRole).layout() is not None
+        and form.itemAt(row, QtWidgets.QFormLayout.ItemRole.FieldRole).layout().indexOf(
+            panel.replay_obsnum_spin) >= 0
+    )
+    assert rows['source'] == 0, '"Get focus from:" should be the first row'
+    assert form.labelForField(panel.replay_focus_source_choice).text() == 'Get focus from:', \
+        'the focus source should be labeled "Get focus from:"'
+    assert obsnum_row == 1, 'the Obsnums should be just below the focus source'
+    assert rows['start'] == 2, 'the focus grid should follow the Obsnums'
+    assert panel.replay_obsnum_end_label.text() == 'End:', 'the ending Obsnum should be labeled'
 
 
 def test_get_focus_sequence_config_is_empty_outside_grid_auto_replay(qapp):
