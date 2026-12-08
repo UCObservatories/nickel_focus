@@ -175,11 +175,6 @@ nickel_focus_gui
 
 ## Maintenance
 
-> **Notional.** The description below reflects the deployment approach as
-> currently designed and is expected to change as it's finalized with
-> Brad Holden and Will Deich; see `claude/DEPLOYMENT.md` in this
-> repository for the current, evolving detail.
-
 ### Development
 
 Development happens in this git repository.  Installation is done via
@@ -221,27 +216,15 @@ They need a live `ktl` connection, and fail (rather than skip) without one.
 They **never change a keyword value**: every service they use is read-only,
 so any attempted write raises an error before it reaches `ktl`.
 
-### Deployment
+### Installation at the telescope
 
-At the telescope, `nickel_focus` runs under the observatory's own `kpython`
-environment and is maintained at the system level by observatory staff —
-observers use that system-level install directly, rather than a `pip`-managed
-environment.
+At the telescope, `nickel_focus` is installed into a virtual environment made
+with the observatory's `kpython3`, which provides `ktl`:
 
-The maintenance workflow is as follows:
-
- - Maintainers edit their local install of the git repository.
- - Updates are merged to the remote GitHub repository.
- - The repo is tagged when it is ready to be deployed to the observatory system.
- - To deploy a new version, maintainers execute the `tools/deploy.sh` bash
-   script on the telescope host computer.  This script:
-    - Updates the deployment-side git checkout to identically match the latest
-      `main` commit.  This is a hard reset, meaning any changes local to the
-      host computer will be lost (i.e., the GitHub version is the authoritative
-      version of the code).
-    - Regenerate `nickel_focus/pkg/version.py` from the current git state using
-     `tools/write_version.py`.
-    - Sync the updated `nickel_focus/` tree into the CVS working copy.
-    - Run `make install` from the CVS working copy to install the package into
-      `$(LROOT)`.
-
+```console
+kpython3 -m venv test_env
+source test_env/bin/activate
+git clone https://github.com/UCObservatories/nickel_focus.git
+cd nickel_focus
+kpython3 -m pip install ".[gui]"
+```

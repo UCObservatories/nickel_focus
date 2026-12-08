@@ -1,5 +1,3 @@
-#! @KPYTHON@
-
 from nickel_focus.scripts import scriptbase
 
 class NickelFocus(scriptbase.ScriptBase):

@@ -1,5 +1,3 @@
-#! @KPYTHON@
-
 import argparse
 
 from nickel_focus.scripts import scriptbase
