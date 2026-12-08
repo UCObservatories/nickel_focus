@@ -384,14 +384,14 @@ class Controller(QtCore.QObject):
 
     def stop(self):
         """
-        Request that the running sequence stop between steps, never
-        mid-exposure; see
+        Request that the running sequence stop once the current step (focus
+        move, exposure, and measurement) is complete; see
         :meth:`~nickel_focus.gui.model.focus_worker.FocusWorker.request_stop`.
         """
         if self.focus_worker is None:
             return
         self.focus_worker.request_stop()
-        log.info('Stopping -- waiting for the current exposure to finish...')
+        log.info('Stopping -- waiting for the current step (focus move and exposure) to finish...')
         self.window.control_panel.set_stopping()
 
     def set_method(self, method):

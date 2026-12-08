@@ -23,7 +23,8 @@ description of the workflow and how to use the GUI.</p>
 
 <!-- TODO: edit this once the procedure is actually known -->
 To start the software from the observing computer, select it from the observer
-dropdown menu or type the command <b>nickelfocus</b> in a terminal on nandor.
+dropdown menu or type the command <b>nickelfocus</b> in a terminal on nandor
+(ssh nandor ; nickelfocus).
 
 <figure><a href="../images/focusGUI_window.png"><img
 src="../images/focusGUI_window.png" width="720" alt="Nickel Focus
@@ -36,7 +37,7 @@ control options are organized into a set of tabs at the lower right. </p>
 <p> The Focus GUI is meant to be self contained.  Adjustments made by other GUIs
 (e.g., to the focus value or exposure time) will also affect the values used by
 the Focus GUI, but it is intended to be used in isolation.  When the Focus GUI
-is in the model of a process (like performing a focus sequence or moving the
+is in the middle of a process (like performing a focus sequence or moving the
 telescope), functionality that would interrupt that process (like starting a
 second sequence) will be disabled.</p>
 
@@ -47,14 +48,14 @@ colored symbols next to the "Quit" button indicate the status of various connect
 <li><b>Track</b>: Tracking must be on to acquire a new target.</li>
 <li><b>On Target</b>: Indicates that the telescope has successfully acquired the
 target.</li>
-<li><b>Focus</b>: Displays the current focus value and whether or not the
+<li><b>Focus Number</b>: Displays the current focus value and whether or not the
 requested focus value has been achieved.</li>
 <li><b>Exp</b>: Indicates if an exposure is in progress.</li>
 </ul>
 If the GUI was unable to access the KTL services, all status symbols will be red
 and the control tabs that require KTL are grayed out and inaccessible.</p>
 
-<p> The <b>Help</b> tab provides quick reference information for each tab and its
+<p> The <b>Help Tab</b> provides quick reference information for each tab and its
 functionality.</p>
 
 <p />
@@ -67,24 +68,28 @@ functionality.</p>
 Focus GUI is as follows:
 <ol>
 <li>Use the <b>Slew Tab</b> to move the telescope to an object that will be used
-to check the pointing.  This will typically be a pointing star.</li>
+to check the pointing.  This will typically be a <b>pointing star</b>.</li>
 <li>Use the <b>Single Tab</b> to acquire an image of the field once the
 telescope is done slewing.  Click the "Use current focus" button to set the
 focus (or enter a different value) and click the "Acquire" button to take the
 image.</li>
-<li>When the image is displayed, mark the targeted source by typing 'p' with
+<li>When the image is displayed, mark the targeted source by typing <b>'p'</b> with
 your mouse over the star.  This will mark the source in cyan and calculate the
-telescope offsets needed to center it in the field.</li>
+telescope offsets needed to center it in the field. <i>See the discussion below
+if you don't see the pointing start in the field!</i></li>
 <li>Return to the <b>Slew Tab</b> and click "Offset by ..." to apply the offsets.</li>
 <li>Return to the <b>Single Tab</b> and take another image to confirm the target is
 centered.</li>
+<li>If necessary, repeat this process to center the pointing star.  Once you are
+done, click the "Mark centered" button in the <b>Single Tab</b>.</li>
 <li><b>(Optional)</b> If the source used for the pointing check is not suitable
 to measure focus:
 <ol>
 <li>Use the <b>Slew Tab</b> to acquire a source to use for
 focusing.  This will typically be a focusing star.</li>
 <li>Use the <b>Single Tab</b> to take an image of the source to ensure it has
-been correctly acquired.</li>
+been correctly acquired.  You may correct the pointing again, if you want, using
+the same procedure as above.</li>
 </ol>
 <li>Start a focus sequence using either the <b>Grid Tab</b> or the <b>Auto
 Tab</b>.  This will take a series of images at different focus values, fit a quadratic
@@ -92,7 +97,10 @@ to the FWHM measurements, and provide you with a best focus value.</li>
 <li>The best focus value from the focus sequence will automatically be used to
 set the next focus to use in the <b>Single Tab</b>.  Select that tab and take
 another single image to confirm the best focus.</li>
-<li>You're done!  Click the "Quit" button in the upper left to close the GUI.</li>
+<li>You're done!  You can return to the focus GUI throughout the night to update
+the focus, as needed.  You can either keep it open all night, or open and close
+the GUI each time you use it.  Click the "Quit" button in the upper left to
+close the GUI.</li>
 </ol>
 </p>
 
@@ -105,10 +113,10 @@ any point during the night.</p>
 <a name="slew">
 <h2>Slewing to a source: The Slew Tab</h2>
 
-<p> The <b>Slew Tab</b> is used to move the telescope.  For this to work, he
-"Slew" and "Track" status symbols must be green; use POCO to enable movement and
-tracking if they are not.  The <b>Log Tab</b> reports the progress of any move
-or why a move could not be completed.</p>
+<p> The <b>Slew Tab</b> is used to move the telescope.  For this to work, the
+"Slew" and "Track" status symbols must be green; if they are not, use POCO to
+enable movement and tracking.  The <b>Log Tab</b> reports the progress of any
+move or why a move could not be completed.</p>
 
 <p>The left side of the <b>Slew Tab</b> shows the telescope's <b>Current
 coordinates</b>; these update as the telescope reports them.  To acquire a target with
@@ -123,7 +131,8 @@ focus star.  You can also use <b>Pointing *</b> to find the nearest pointing
 star.  These stars are selected from a static catalog hardwired into the Focus
 GUI.  You can also search your own starlist instead: Enter the file location
 under <b>Starlist</b> (or use <b>Browse…</b>), optionally enter part of an
-object name under <b>Target pattern</b>, and press <b>Object</b>.</p>
+object name under <b>Target pattern</b>, and press the <b>Object</b> button to
+find the nearest Starlist entry.</p>
 
 <figure><a href="../images/focusGUI_slew.png"><img
 src="../images/focusGUI_slew.png" width="600" alt="Slew tab"></a><figcaption>Figure
@@ -131,23 +140,21 @@ src="../images/focusGUI_slew.png" width="600" alt="Slew tab"></a><figcaption>Fig
 
 <h3>Correcting the pointing</h3>
 
-<p> If the star you moved to isn't at the center of the image, you can
-offset the telescope to center it:
-
+<p> If the star you acquired isn't at the center of the image, you can offset
+the telescope to center it:
 <ol>
-<li>Take an exposure with the <b>Single</b> tab.</li>
+<li>Take an exposure with the <b>Single Tab</b>.</li>
 <li>Hover the mouse over the star that should be at the center of the image and
-press <b>'p'</b>.  The GUI uses the detected star nearest the mouse (within 10
-pixels) and draws a cyan line from it to the center of the image, labeled with
-the offset needed, e.g. <b>53.6″ E, 70.3″ N</b>.  The button below <b>Move to
-Target</b> on the <b>Slew</b> tab changes from <b>Offset by —</b> to, e.g.,
-<b>Offset by 53.6″ E, 70.3″ N</b>.  If no star is close enough or the offset
-would be more than 5 arcminutes, the <b>Log</b> tab says so and nothing
-changes.</li>
+press <b>'p'</b>.  The GUI finds the nearest detected star and draws a cyan line
+from it to the center of the image, labeled with the offset needed.  The button
+below <b>Move to Target</b> on the <b>Slew Tab</b> changes from <b>Offset by
+—</b> to, e.g., <b>Offset by 53.6″ E, 70.3″ N</b> (the same offset as labeled in
+the image).  If no star is close enough or the offset would be more than 5
+arcminutes, this is reported in the <b>Log Tab</b> and nothing changes.</li>
 <li>Click <b>Offset by …</b> to offset the telescope, which should center the
 marked source in the image.  </li>
-<li>Take another <b>Single</b> exposure to check.  If the star still isn't
-centered, repeat from step 2.</li>
+<li>Take another exposure using the <b>Single Tab</b> to check.  If the star
+still isn't centered, repeat this procedure starting with step 2.</li>
 </ol>
 </p>
 
@@ -200,9 +207,11 @@ use of these sequences with the <b>Replay Tab</b>; see below).</li>
 </p>
 
 <p> In either tab, click <b>Acquire</b> to start the sequence.  You can click
-the <b>Interrupt</b> button to stop the sequence.  The sequence stops after the
-current exposure finishes (the exposure in progress is not aborted).  A best
-focus is still fit if at least three exposures were taken.  </p>
+the <b>Interrupt</b> button to stop the sequence.  This stops the sequence <i>
+after it has finished all the components of the step</i>.  Each sequence step
+moves the focus, takes an exposure, measures the FWHM, adds the data to the
+plot, and refits the best-focus.  The sequence will only stop once all of those
+are complete.</p>
 
 <figure><a href="../images/focusGUI_grid.png"><img
 src="../images/focusGUI_grid.png" width="600" alt="Grid tab"></a><figcaption>Figure
@@ -235,9 +244,9 @@ labeled an "Outlier centroid." </p>
 can be used to select and view any exposure in the sequence.  You can also
 change the image stretch using the drop-down menu at the top right
 (<b>ZScale</b>, <b>Min/Max</b>, <b>Sqrt</b>, <b>Log</b>, <b>Asinh</b>), zoom the
-image using the mouse wheel, and refit the image to the window by pressing
-<b>r</b> with the mouse over the image.  While the mouse is over the image, a
-small box beside the pointer provides the pixel coordinate and value.</p>
+image using the mouse wheel, and reset the image zoom to the full window by
+pressing <b>'r'</b>.  While the mouse is over the image, a small box beside the
+pointer provides the pixel coordinate and value.</p>
 
 <p> When the sequence finishes, you can adjust which measurements are used to
 determine the best focus.  As the sequence proceeds, the code is actually
@@ -256,11 +265,13 @@ data are added or removed from the focus plot.  Deleting all the stars will warn
 you that no data is available to fit, but you can continue to add stars to
 use.</p>
 
-<p> By "marking" a star, any subsequent sequence will use that star for the
-initial focus plot, not the brightest star in the field.  The stars included in
-the fit to the focus curve is reset every time you run a new focus sequence.
-This mark is reset when you move the telescope (when using the Focus GUI to
-slew; it will not reset if you use a different GUI).  </p>
+<p> By "marking" a star (using <b>'m'</b>), any subsequent sequence will use the
+star nearest those pixel coordinates for the initial focus plot, regardless of
+whether or not it is the brightest star in the field.  The stars included in the
+fit to the focus curve (by adding or deleting them) is reset every time you run
+a new focus sequence, and the "marked" star coordinates are reset when you move
+the telescope (when using the Focus GUI to slew; it will not reset if you use a
+different GUI).  </p>
 
 <figure><a href="../images/focusGUI_curve.png"><img
 src="../images/focusGUI_curve.png" width="720" alt="Finished focus
@@ -282,7 +293,7 @@ arcseconds.  For a <b>Single Tab</b> exposure, you can also use the <b>a</b> and
 displayed; all FWHM measurements are simply averaged.  </p>
 
 <p> An exposure is always displayed, even if its stars can't be measured (for
-example, if no star is detected); the <b>Log</b> tab gives the reason.  A
+example, if no star is detected); the <b>Log Tab</b> gives the reason.  A
 <b>Single Tab</b> exposure then simply has no FWHM.  A <b>Grid Tab</b>, <b>Auto
 Tab</b>, or <b>Replay Tab</b> sequence needs every measurement, so it stops
 after showing that exposure.  </p>
@@ -321,7 +332,7 @@ the issue.</b> </p>
 
 <table border=1>
 <tr><th>Symptom or message</th><th>Likely cause</th><th>What to do</th></tr>
-<tr><td>Slew, Single, Grid, and Auto tabs are grayed out, or "no ktl
+<tr><td>Slew, Single, Grid, and Auto Tabs are grayed out, or "no ktl
 connection is available"</td>
 <td>The GUI could not connect to the telescope and camera.</td>
 <td>Close the GUI and restart it, making sure you followed the start-up
@@ -356,7 +367,7 @@ disk.</td>
 <h3>Known issues</h3>
 
 <ul>
-<li><b>A marked star is only cleared by a move from the Slew tab.</b>  The
+<li><b>A marked star is only cleared by a move from the Slew Tab.</b>  The
 GUI can't tell when the telescope is slewed from another program, so a star
 marked with <b>m</b> stays in effect after such a slew, and the new field is
 measured using the star nearest the old position.  After slewing the telescope

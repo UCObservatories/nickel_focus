@@ -1348,8 +1348,9 @@ class FocusControlPanel(QtWidgets.QWidget):
     def set_stopping(self):
         """
         Reflect an Interrupt request that hasn't taken effect yet (the running
-        sequence only stops once the current exposure finishes): disable the
-        Interrupt buttons until it does.
+        sequence only stops once the current step -- focus move, exposure,
+        and measurement -- is complete): disable the Interrupt buttons until
+        it does.
         """
         for button in self._interrupt_buttons:
             button.setEnabled(False)

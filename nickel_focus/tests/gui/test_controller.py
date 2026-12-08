@@ -172,7 +172,7 @@ def test_stop_delegates_to_the_focus_worker(qapp):
 
     assert stop_calls == [True], 'stop() should call request_stop() on the active worker'
     assert 'Stopping' in _log_text(window), \
-        'stop() should log that it is waiting for the current exposure'
+        'stop() should log that it is waiting for the current step'
 
 
 def test_stop_is_a_noop_with_nothing_running(qapp):
