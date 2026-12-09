@@ -38,8 +38,8 @@ description of the workflow and how to use the GUI.</p>
 observer drop-down menu or type the command <b>nickelfocus</b> in a terminal on
 nandor.  </p>
 
-<figure><a href="../images/focusGUI_window.png"><img
-src="../images/focusGUI_window.png" width="720" alt="Nickel Focus
+<figure><a href="../images/nickel_focus_GUI_init.png"><img
+src="../images/nickel_focus_GUI_init.png" width="800" alt="Nickel Focus
 GUI"></a><figcaption>Figure 1: Nickel Focus GUI when first opened</figcaption></figure>
 
 <p> The window has three panels.  The observed image will be displayed on the
@@ -177,11 +177,25 @@ for more tips!</li>
 <b>POCO</b> to enable movement and tracking.  The <b>Log Tab</b> reports the
 progress of any move or why a move could not be completed.</p>
 
+<figure><a href="../images/nickel_focus_GUI_slew_tab.png"><img
+src="../images/nickel_focus_GUI_slew_tab.png" width="450" alt="Slew tab"></a><figcaption>Figure
+2: Slew Tab</figcaption></figure>
+
 <p>The top line of the <b>Slew Tab</b> shows the telescope's current
 coordinates (<b>RA</b> and <b>Dec</b>); these update as the telescope reports
 them.  To acquire a target with known coordinates, enter a sexagesimal RA and Dec
 under <b>Target</b> (e.g., 05:30:00 and +20:15:00), and optionally its
 <b>Name</b>, and press <b>Move to Target</b>.</p>
+
+<p> The right side allows you to quickly find a target near the telescope's
+current position.  Typically, you will use the <b>Pointing *</b> or
+<b>Focusing *</b> buttons to find a pointing or focusing star; the name and
+coordinates of the nearest one fill the boxes on the left.  These stars are
+selected from a static catalog hardwired into the Focus GUI and do not require a
+starlist.  You can also search your own starlist instead: Enter the file
+location under <b>Starlist</b> (or use <b>Browse…</b>), optionally enter part of
+an object name under <b>Target pattern</b>, and press the <b>Object</b> button
+to find the nearest starlist entry.</p>
 
 <p> <b>Get Finding Chart</b> downloads an 18x18 arcmin image of the sky centered
 on the <b>Target</b> coordinates, from the Digital Sky Survey, and shows it in
@@ -201,19 +215,9 @@ different target (more than 2 arcmin from the chart's center); acquiring the
 same target again keeps it.  Getting it takes a few seconds and needs an
 internet connection; if it fails, the <b>Log Tab</b> says why.</p>
 
-<p> The right side allows you to quickly find a target near the telescope's
-current position.  Typically, you will use the <b>Pointing *</b> or
-<b>Focusing *</b> buttons to find a pointing or focusing star; the name and
-coordinates of the nearest one fill the boxes on the left.  These stars are
-selected from a static catalog hardwired into the Focus GUI and do not require a
-starlist.  You can also search your own starlist instead: Enter the file
-location under <b>Starlist</b> (or use <b>Browse…</b>), optionally enter part of
-an object name under <b>Target pattern</b>, and press the <b>Object</b> button
-to find the nearest starlist entry.</p>
-
-<figure><a href="../images/focusGUI_slew.png"><img
-src="../images/focusGUI_slew.png" width="600" alt="Slew tab"></a><figcaption>Figure
-2: Slew Tab</figcaption></figure>
+<figure><a href="../images/nickel_focus_GUI_finding_chart.png"><img
+src="../images/nickel_focus_GUI_finding_chart.png" width="800" alt="Finding Chart"></a><figcaption>Figure
+3: Finding Chart</figcaption></figure>
 
 <a name="pointing"></a>
 <h3>Correcting the pointing</h3>
@@ -235,6 +239,10 @@ things to check.</li>
 workflow above.</li>
 
 </ul>
+
+<figure><a href="../images/nickel_focus_GUI_single_tab.png"><img
+src="../images/nickel_focus_GUI_single_tab.png" width="450" alt="Single Tab"></a><figcaption>Figure
+4: The Single Tab</figcaption></figure>
 
 <p> Once you acquire an image that includes the pointing star, you can perform a
 fine adjustment of the pointing as follows:</p>
@@ -266,6 +274,10 @@ measured from it can be off by a few arcseconds.</li>
 button in the <b>Single Tab</b> (equivalent to the "Mark center" button in
 <b>POCO</b>).</li> </ol>
 
+<figure><a href="../images/nickel_focus_GUI_pointing_with_offset.png"><img
+src="../images/nickel_focus_GUI_pointing_with_offset.png" width="800" alt="Pointing Offset"></a><figcaption>Figure
+5: Pointing Offset</figcaption></figure>
+
 <p> Moving the telescope (<b>Move to Target</b> or <b>Offset by …</b>) means the
 images already taken no longer show where the telescope points.  They stay on
 display until the next image is taken, which then replaces them all (see <a
@@ -276,6 +288,10 @@ href="#clearing">Clearing images and measurements</a>).</p>
 <p></p>
 <a name="focusing"></a>
 <h2>Focusing: The Grid, Auto, and Single Tabs</h2>
+
+<figure><a href="../images/nickel_focus_GUI_grid_tab.png"><img
+src="../images/nickel_focus_GUI_grid_tab.png" width="450" alt="Grid Tab"></a><figcaption>Figure
+6: The Grid Tab</figcaption></figure>
 
 <p> The <b>Grid Tab</b>, <b>Auto Tab</b>, and <b>Single Tab</b> all take new
 exposures.  Each one provides the same exposure settings on its left side:
@@ -311,13 +327,15 @@ more than 2 arcminutes from the target coordinates, the name is recorded as
 (at least 3).</li>
 
 <li>The <b>Auto Tab</b> will perform a semi-automated search for the best focus.
-It starts at <b>Start focus</b>, moves by <b>Step size</b>, and then decides from
-the first two exposures which direction improves the focus.  Once the direction
-is determined, the algorithm keeps stepping until it has passed through the best
-focus.  It stops after taking 3 exposures beyond the exposure that yielded the
-minimum FWHM, or when it hits the maximum number of focus steps (set by <b>Max
-steps</b>), whichever comes first.  Because it follows the curve, the focus
-values may not be taken in order.</li> </ul>
+It starts at <b>Start focus</b>, moves by <b>Step size</b>, and then decides
+from the first two exposures which direction improves the focus.  Once the
+direction is determined, the algorithm keeps stepping until it has passed
+through the best focus.  It stops after taking 3 exposures beyond the exposure
+that yielded the minimum FWHM, or when it hits the maximum number of focus steps
+(set by <b>Max steps</b>), whichever comes first.  Because it follows the curve,
+the focus values may not be taken in order.  Also, <b>BEWARE</b> that the
+semi-automatic search can go awry.  The time savings with the 'Auto' approach
+are marginal, so we recommend you use a grid search.</li> </ul>
 
 <p> In either tab, click <b>Acquire</b> to start the sequence.  While it runs,
 the button shows the step under way: e.g., <b>Acquiring step 2/5 ...</b> on the
@@ -331,10 +349,6 @@ it has finished all the components of the step</i>.  Each sequence step moves
 the focus, takes an exposure, measures the FWHM, adds the data to the plot, and
 refits the best focus.  An interrupt will only stop the sequence once all of
 those are complete for the current step.</p>
-
-<figure><a href="../images/focusGUI_grid.png"><img
-src="../images/focusGUI_grid.png" width="600" alt="Grid tab"></a><figcaption>Figure
-3: Grid Tab</figcaption></figure>
 
 <p> After each exposure in the sequence is written to disk, it is shown in the
 image panel with a red box around the star being used to measure the FWHM.  The
@@ -367,6 +381,10 @@ image using the mouse wheel, and reset the image zoom to the full window by
 pressing <b>'r'</b>.  While the mouse is over the image, a small box beside the
 pointer provides the pixel coordinate and value.</p>
 
+<figure><a href="../images/nickel_focus_GUI_focus_sequence.png"><img
+src="../images/nickel_focus_GUI_focus_sequence.png" width="800" alt="Completed Focus Sequence"></a><figcaption>Figure
+7: A completed focus sequence</figcaption></figure>
+
 <p> The keys typed over the image (<b>'r'</b>, and <b>'m'</b>, <b>'a'</b>,
 <b>'d'</b>, and <b>'p'</b>, described below) only work while the image panel is
 active.  Moving the pointer onto the image should activate the panel (unless an
@@ -395,6 +413,10 @@ data are added or removed from the focus plot.  Deleting all the stars will warn
 you that no data is available to fit, but you can continue to add stars to
 use.</p>
 
+<figure><a href="../images/nickel_focus_GUI_focus_sequence_selection.png"><img
+src="../images/nickel_focus_GUI_focus_sequence_selection.png" width="800" alt="Selected stars for focusing"></a>
+<figcaption>Figure 8: After selecting specific stars to use for the focus measurement.</figcaption></figure>
+
 <p> After you mark a star with <b>'m'</b>, every later sequence uses the star
 nearest those pixel coordinates for the initial focus plot, regardless of
 whether or not it is the brightest star in the field.  The stars included in the
@@ -402,11 +424,6 @@ fit to the focus curve (by adding or deleting them) are reset every time you run
 a new focus sequence or the images are cleared.  The "marked" star coordinates
 are reset when you use the "Move to Target" button (not when you offset the
 telescope or slew it using a different GUI).  </p>
-
-<figure><a href="../images/focusGUI_curve.png"><img
-src="../images/focusGUI_curve.png" width="720" alt="Finished focus
-sequence"></a>
-<figcaption>Figure 4: A Finished Focus Sequence.</figcaption></figure>
 
 <p> The <b>Single Tab</b> takes one exposure at the focus given by <b>Set focus
 to</b>.  When the GUI starts, this is the telescope's current focus, which is
@@ -425,12 +442,16 @@ the images already loaded: it appears in the <b>Exposure</b> drop-down (sorted
 by focus value), its FWHM is added to the focus curve, and once there are at
 least three points the fit and best focus are updated.  If no images are loaded,
 the first <b>Single Tab</b> image starts a new set.  You can therefore run your
-own focus sequence by entering a focus value and clicking <b>Acquire</b>,
-repeatedly.  These fits never change the <b>Set focus to</b> value you have
+own focus sequence by entering a focus value and clicking <b>Acquire</b>, and
+iterating.  This will never change the <b>Set focus to</b> value you have
 entered; only a finished <b>Grid</b> or <b>Auto</b> sequence sets it.  A
 <b>Single Tab</b> image starts a new set, instead of joining the loaded images,
 after the telescope has been moved, after a <b>Replay</b> (see below), or if its
 binning differs from theirs; the <b>Log Tab</b> reports the reason.</p>
+
+<figure><a href="../images/nickel_focus_GUI_log_tab.png"><img
+src="../images/nickel_focus_GUI_log_tab.png" width="450" alt="Log Tab"></a><figcaption>Figure
+9: The Log Tab</figcaption></figure>
 
 <p> An exposure is always displayed, even if its stars can't be measured (for
 example, if no star is detected); the <b>Log Tab</b> gives the reason.  A
@@ -462,6 +483,10 @@ need to click <b>Clear</b> yourself in this case.</p>
 <p></p>
 <a name="replay"></a>
 <h2>Reanalyzing a sequence using on-disk images: The Replay Tab</h2>
+
+<figure><a href="../images/nickel_focus_GUI_replay_tab.png"><img
+src="../images/nickel_focus_GUI_replay_tab.png" width="450" alt="Replay Tab"></a><figcaption>Figure
+10: The Replay Tab</figcaption></figure>
 
 <p> The <b>Replay Tab</b> allows you to load and reanalyze a focus sequence
 that is already on disk.  At the left, enter the <b>Data directory</b> (or use
