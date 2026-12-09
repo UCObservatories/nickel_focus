@@ -852,21 +852,37 @@ def test_the_frame_is_gray_while_something_runs(qapp):
     window.close()
 
 
-def test_the_crosshair_is_red_and_larger_than_the_system_one(qapp):
-    cursor = crosshair_cursor()
+@pytest.mark.parametrize('ratio', [1., 2.])
+def test_the_crosshair_is_red_thin_and_centered_on_its_hot_spot(qapp, ratio):
+    cursor = crosshair_cursor(ratio)
     image = cursor.pixmap().toImage()
-    scale = cursor.pixmap().devicePixelRatio()
-    middle = image.width() // 2
+    scale = int(ratio)
+    hot = cursor.hotSpot()
 
-    assert cursor.pixmap().width() / scale == CROSSHAIR_SIZE, \
-        'the crosshair should be CROSSHAIR_SIZE pixels across'
-    arm = image.pixelColor(2, middle)
-    assert (arm.red(), arm.green(), arm.blue()) == (255, 32, 32) and arm.alpha() == 255, \
-        'the crosshair should be drawn in red'
-    assert image.pixelColor(middle, middle).alpha() == 0, \
-        'the pixel pointed at should not be hidden'
-    assert image.pixelColor(2, 2).alpha() == 0, \
-        'only the crosshair should be drawn'
+    assert image.width() == CROSSHAIR_SIZE * scale, \
+        'the image should be drawn at the display\'s pixel ratio (pixel for pixel at 1, so a ' \
+        'display that doesn\'t scale cursors shows it at its intended size)'
+    assert (hot.x(), hot.y()) == (CROSSHAIR_SIZE // 2, CROSSHAIR_SIZE // 2), \
+        'the hot spot should be the center pixel'
+
+    def color(x, y):
+        """The color at logical pixel (x, y)."""
+        return image.pixelColor(x * scale, y * scale)
+
+    arm = color(1, hot.y())
+    assert (arm.red(), arm.green(), arm.blue(), arm.alpha()) == (255, 32, 32, 255), \
+        'the arms should be red, through the hot spot\'s row'
+    assert color(hot.x(), 1).alpha() == 255, 'the vertical arm should pass through the hot spot'
+    assert color(1, hot.y() - 1).alpha() == 0 and color(1, hot.y() + 1).alpha() == 0, \
+        'the lines should be one pixel thick'
+    assert color(hot.x(), hot.y()).alpha() == 0 and color(hot.x() + 2, hot.y()).alpha() == 0, \
+        'the pixel pointed at, and the gap around it, should not be hidden'
+    assert color(1, 1).alpha() == 0, 'only the crosshair should be drawn'
+
+
+def test_the_readout_clears_the_crosshair(qapp):
+    assert ImagePanel.READOUT_OFFSET > CROSSHAIR_SIZE // 2, \
+        "the readout's corner should be beyond the crosshair's arms, off its center"
 
 
 # -- the finding chart ---------------------------------------------------------------

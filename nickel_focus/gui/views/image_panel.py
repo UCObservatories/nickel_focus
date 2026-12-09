@@ -58,8 +58,11 @@ class ElidingComboBox(QtWidgets.QComboBox):
         return super().event(event)
 
 
-CROSSHAIR_SIZE = 31
+CROSSHAIR_SIZE = 25
 """The red crosshair pointer's size, in (logical) pixels; odd, so it has a center pixel."""
+
+CROSSHAIR_WIDTH = 1
+"""The width of the red crosshair's lines, in (logical) pixels."""
 
 CROSSHAIR_COLOR = '#ff2020'
 """The red crosshair pointer's color."""
@@ -71,36 +74,48 @@ pixel it points at isn't hidden.
 """
 
 
-def crosshair_cursor():
+def crosshair_cursor(device_pixel_ratio=1.):
     """
     The image's pointer while every key works: a red crosshair,
-    :data:`CROSSHAIR_SIZE` pixels across (larger than the system's), with a
-    small gap at its center (:data:`CROSSHAIR_GAP`), which is the pointer's
-    hot spot.  It's drawn at twice the resolution, so it stays sharp on a
-    high-resolution display.  Needs a running
+    :data:`CROSSHAIR_SIZE` pixels across, with :data:`CROSSHAIR_WIDTH` lines
+    and a small gap at its center (:data:`CROSSHAIR_GAP`), the center pixel
+    being the pointer's hot spot.  Needs a running
     :class:`PySide6.QtWidgets.QApplication`.
+
+    Parameters
+    ----------
+    device_pixel_ratio : :obj:`float`, optional
+        The display's physical pixels per logical pixel (e.g. 2 on a Mac's
+        high-resolution display).  The crosshair is drawn at that (rounded)
+        resolution, so it's sharp there; at 1 it's drawn pixel for pixel.
+        (A higher-resolution image on a display that doesn't scale cursors,
+        e.g. X11, would appear larger, with its hot spot away from its
+        visible center.)
 
     Returns
     -------
     :class:`PySide6.QtGui.QCursor`
     """
-    scale = 2
+    scale = max(1, round(device_pixel_ratio))
     size = CROSSHAIR_SIZE * scale
     pixmap = QtGui.QPixmap(size, size)
     pixmap.fill(QtCore.Qt.GlobalColor.transparent)
     painter = QtGui.QPainter(pixmap)
     pen = QtGui.QPen(QtGui.QColor(CROSSHAIR_COLOR))
-    pen.setWidth(2 * scale // 2 + 1)  # about 1.5 logical pixels
+    pen.setWidthF(CROSSHAIR_WIDTH * scale)
     pen.setCapStyle(QtCore.Qt.PenCapStyle.FlatCap)
     painter.setPen(pen)
-    middle = size / 2
-    gap = CROSSHAIR_GAP * scale
+    # The middle of the center pixel (the hot spot), so the lines cover
+    # whole pixels.
+    hot = CROSSHAIR_SIZE // 2
+    middle = (hot + 0.5) * scale
+    gap = (CROSSHAIR_GAP + 0.5) * scale
     for start, end in ((0, middle - gap), (middle + gap, size)):
         painter.drawLine(QtCore.QPointF(start, middle), QtCore.QPointF(end, middle))
         painter.drawLine(QtCore.QPointF(middle, start), QtCore.QPointF(middle, end))
     painter.end()
-    pixmap.setDevicePixelRatio(scale)
-    hot = CROSSHAIR_SIZE // 2
+    if scale > 1:
+        pixmap.setDevicePixelRatio(scale)
     return QtGui.QCursor(pixmap, hot, hot)
 
 
@@ -236,11 +251,12 @@ class ImagePanel(QtWidgets.QWidget):
     has.  Kept small so it never sets the window's minimum width.
     """
 
-    READOUT_OFFSET = 14
+    READOUT_OFFSET = 18
     """
     Distance, in screen pixels, from the mouse pointer to the near corner of
     the pixel-value readout, horizontally and vertically.  Large enough to
-    clear the arrow pointer.
+    clear the arrow pointer, and to keep the corner off the crosshair's
+    center (its arms reach :data:`CROSSHAIR_SIZE` // 2 pixels from it).
     """
 
     STRETCHES = {
@@ -495,7 +511,7 @@ class ImagePanel(QtWidgets.QWidget):
         )
         if state == 'active':
             if self._crosshair is None:
-                self._crosshair = crosshair_cursor()
+                self._crosshair = crosshair_cursor(self.canvas.devicePixelRatioF())
             self.canvas.setCursor(self._crosshair)
         else:
             self.canvas.setCursor(QtCore.Qt.CursorShape.ArrowCursor)
