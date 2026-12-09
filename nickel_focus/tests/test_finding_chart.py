@@ -84,3 +84,31 @@ def test_labels(skyview):
     assert named.label == 'Finding chart: Pointing22', 'a named chart should be labeled by name'
     assert unnamed.label == 'Finding chart: 22:29:10.1 +26:45:48', \
         'an unnamed chart should be labeled by its coordinates'
+
+
+def test_offset_to_target(skyview):
+    chart = finding_chart.fetch_finding_chart(TARGET)
+    x0, y0 = chart.pixel(TARGET)
+
+    assert chart.offset_to_target(x0, y0) == (pytest.approx(0., abs=1e-6),
+                                              pytest.approx(0., abs=1e-6)), \
+        'with the exposure centered on the target, no offset should be needed'
+    # 50 pixels (90 arcsec) left of the target is East of it: the telescope
+    # must move West; 30 pixels (54 arcsec) below is South: it must move North.
+    east, north = chart.offset_to_target(x0 - 50, y0 + 30)
+    assert east == pytest.approx(-90., abs=0.5), \
+        'a pointing East of the target should need an offset West'
+    assert north == pytest.approx(54., abs=0.5), \
+        'a pointing South of the target should need an offset North'
+    target = chart.sky(x0 - 50, y0 + 30).spherical_offsets_by(east * u.arcsec, north * u.arcsec)
+    assert target.separation(TARGET) < 0.01 * u.arcsec, \
+        'applying the offset should land exactly on the target'
+
+
+def test_positions_are_icrs_like_the_targets(skyview):
+    chart = finding_chart.fetch_finding_chart(TARGET)
+
+    assert chart.wcs.wcs.radesys == 'FK5', "setup: the image's coordinates should be FK5, as SkyView's"
+    assert chart.sky(10., 20.).frame.name == 'icrs', \
+        'positions on the chart should be in the targets\' ICRS frame'
+    chart.offset_to_target(10., 20.)  # FK5 against ICRS raised ValueError

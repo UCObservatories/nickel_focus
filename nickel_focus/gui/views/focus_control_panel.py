@@ -1425,7 +1425,10 @@ class FocusControlPanel(QtWidgets.QWidget):
             'them in, then press "Move to Target." "Get Finding Chart" '
             'shows an 18\u2032 survey image around the target in the image '
             'panel (it needs an internet connection), with the CCD field '
-            'boxed, to help find the target if it is outside the field.<br><br>'
+            'boxed, to help find the target if it is outside the field. With '
+            'the pointer on the chart where the center of your exposure '
+            'falls, the box beside it gives the offset that would center the '
+            'target.<br><br>'
             '<b>Pointing offset</b> — after a Single exposure, hover over '
             "the star that should be at the center of the image and press 'p'. "
             'A line from the star to the image center shows the offset, which '

@@ -76,6 +76,10 @@ def test_too_large_an_offset_is_refused():
 def test_offset_text():
     assert pointing.offset_text(12.34, 4.5) == '12.3″ E, 4.5″ N', \
         'positive offsets should read East and North'
+    assert pointing.offset_text(245.4, -119.6, decimals=0) == '245″ E, 120″ S', \
+        'decimals=0 should round to whole arcseconds'
+    assert pointing.offset_text(-0.004, -1e-9) == '0.0″ E, 0.0″ N', \
+        'an offset that rounds to zero should not be shown as West or South'
     assert pointing.offset_text(-3., -0.24) == '3.0″ W, 0.2″ S', \
         'negative offsets should read West and South, as positive numbers'
 

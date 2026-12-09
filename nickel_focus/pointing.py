@@ -77,14 +77,19 @@ class PointingOffset:
         return offset_text(self.east, self.north)
 
 
-def offset_text(east, north):
+def offset_text(east, north, decimals=1):
     """
-    An offset for display, in arcseconds with one decimal and a compass
-    direction for each axis, e.g. ``'12.3″ E, 4.5″ N'`` or ``'3.0″ W, 0.2″ S'``.
+    An offset for display, in arcseconds with ``decimals`` decimal places
+    (one by default) and a compass direction for each axis, e.g.
+    ``'12.3″ E, 4.5″ N'`` or ``'3.0″ W, 0.2″ S'``.
     """
+    # The direction of the value shown: one that rounds to zero (e.g. a
+    # tiny negative remainder) is shown as East or North, not "0.0″ W".
+    east, north = round(east, decimals), round(north, decimals)
     east_dir = 'E' if east >= 0 else 'W'
     north_dir = 'N' if north >= 0 else 'S'
-    return f'{abs(east):.1f}″ {east_dir}, {abs(north):.1f}″ {north_dir}'
+    return (f'{abs(east):.{decimals}f}″ {east_dir}, '
+            f'{abs(north):.{decimals}f}″ {north_dir}')
 
 
 def image_center(shape):

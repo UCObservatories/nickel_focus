@@ -211,12 +211,16 @@ def survey_hdu(target, pixels=600, scale_arcsec=1.8):
     A synthetic survey image, as SkyView returns one: ``pixels`` square,
     centered on ``target`` (a SkyCoord), North up and East left (RA
     decreasing with column, Dec increasing with row, the first row the
-    southernmost), with ``scale_arcsec`` pixels.  Its values increase with
+    southernmost), with ``scale_arcsec`` pixels, and its coordinates in FK5
+    (J2000), as SkyView's are.  Its values increase with
     row (``data[row, col] == row``), so a test can tell which way up it is.
     """
     wcs = WCS(naxis=2)
     wcs.wcs.ctype = ['RA---TAN', 'DEC--TAN']
-    wcs.wcs.crval = [target.icrs.ra.deg, target.icrs.dec.deg]
+    fk5 = target.transform_to('fk5')
+    wcs.wcs.crval = [fk5.ra.deg, fk5.dec.deg]
+    wcs.wcs.radesys = 'FK5'
+    wcs.wcs.equinox = 2000.
     wcs.wcs.crpix = [(pixels + 1) / 2, (pixels + 1) / 2]
     wcs.wcs.cdelt = [-scale_arcsec / 3600, scale_arcsec / 3600]
     data = np.tile(np.arange(pixels, dtype=float)[:, None], (1, pixels))

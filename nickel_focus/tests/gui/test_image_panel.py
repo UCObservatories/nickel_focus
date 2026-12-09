@@ -950,16 +950,19 @@ def test_the_finding_chart_survives_a_reset_and_is_replaced(qapp, focus_sweep):
         'a new chart should replace the old one'
 
 
-def test_the_chart_readout_gives_the_sky_position(qapp):
+def test_the_chart_readout_gives_the_offset_to_the_target(qapp):
     panel = ImagePanel()
     chart = _finding_chart()
     panel.set_finding_chart(chart)
     x, y = chart.pixel(CHART_TARGET)
 
-    text = panel.readout_text(x, y)
+    # 9 arcsec pixels: 10 pixels left (East) and 5 below (South) of the target.
+    text = panel.readout_text(x - 10, y + 5)
 
-    assert text.startswith('22:29:10.1 +26:45:48: '), \
-        'the readout should give the RA and Dec under the pointer'
+    assert text == 'Offset by 90″ W, 45″ N', \
+        'the readout should give the offset, to the arcsecond, that brings the target to the center'
+    assert panel.readout_text(x, y) == 'Offset by 0″ E, 0″ N', \
+        'at the target, no offset should be needed'
     assert panel.readout_text(-5., 3.) is None, 'off the chart there should be no readout'
 
 

@@ -76,13 +76,15 @@ class FindingChart:
     def sky(self, x, y):
         """
         The sky position at pixel ``(x, y)`` of :attr:`data` (0-based, row 0
-        North).
+        North), in the ICRS frame.  (SkyView's images are in FK5, J2000;
+        returning ICRS, as the targets are, lets positions be compared with
+        them, e.g. by :meth:`offset_to_target`.)
 
         Returns
         -------
         :class:`~astropy.coordinates.SkyCoord`
         """
-        return self.wcs.pixel_to_world(x, self.data.shape[0] - 1 - y)
+        return _plain_icrs(self.wcs.pixel_to_world(x, self.data.shape[0] - 1 - y))
 
     def pixel(self, coord):
         """
@@ -91,6 +93,22 @@ class FindingChart:
         """
         x, y = self.wcs.world_to_pixel(coord)
         return float(x), float(self.data.shape[0] - 1 - y)
+
+    def offset_to_target(self, x, y):
+        """
+        The telescope offset, in arcseconds on the sky, that would move a
+        pointing at the sky position at pixel ``(x, y)`` to the target, the
+        chart's center: if the center of an exposure falls at ``(x, y)`` on
+        the chart, this offset brings the target to the center of the CCD.
+
+        Returns
+        -------
+        :obj:`tuple`
+            ``(east, north)``: positive points the telescope further East
+            and North (as for :class:`~nickel_focus.pointing.PointingOffset`).
+        """
+        east, north = self.sky(x, y).spherical_offsets_to(_plain_icrs(self.target))
+        return float(east.to_value(u.arcsec)), float(north.to_value(u.arcsec))
 
     @property
     def pixel_scale(self):
@@ -105,6 +123,15 @@ class FindingChart:
         """
         x, y = self.pixel(self.target)
         return x, y, CCD_FIELD.to_value(u.arcsec) / self.pixel_scale
+
+
+def _plain_icrs(coord):
+    """
+    ``coord`` in the ICRS frame, with no other frame attributes: a position
+    converted from FK5 otherwise keeps FK5's equinox, which makes astropy
+    treat it as a different frame (e.g. in ``spherical_offsets_to``).
+    """
+    return SkyCoord(coord.icrs.frame)
 
 
 def sky_text(coord):

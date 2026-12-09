@@ -185,16 +185,19 @@ under <b>Target</b> (e.g., 05:30:00 and +20:15:00), and optionally its
 
 <p> <b>Get Finding Chart</b> downloads an 18x18 arcmin image of the sky centered
 on the <b>Target</b> coordinates, from the Digital Sky Survey, and shows it in
-the image panel.  It is the first entry in the <b>Exposure</b> drop-down,
-labeled with the target's <b>Name</b> (e.g., <b>Finding chart: Pointing00</b>).
-Like the exposures, it is shown North up and East to the left, and a green box
-at its center marks the CCD's field of view (5.7 arcmin across) when the
-telescope points exactly at the target.  Comparing an exposure with the chart
-helps identify the target when the pointing is off.  While the mouse is over the
-chart, the small box beside the pointer gives the RA and Dec.  The chart stays
-in the drop-down until you get another one, even when the images are cleared.
-Getting it takes a few seconds and needs an internet connection; if it fails,
-the <b>Log Tab</b> says why.</p>
+the image panel (a Min/Max stretch is usually better than a ZScale stretch for
+these images).  It is the first entry in the <b>Exposure</b> drop-down, labeled
+with the target's <b>Name</b> (e.g., <b>Finding chart: Pointing00</b>).  Like
+the exposures, it is shown North up and East to the left, and a green box at its
+center marks the CCD's field of view (5.7 arcmin across) when the telescope
+points exactly at the target.  Comparing an exposure with the chart helps
+identify the target when the pointing is off: find where the center of your
+exposure falls on the chart, and put the mouse pointer there.  The small box
+beside the pointer then gives the telescope offset (to the nearest arcsecond)
+that would bring the target to the center of the CCD, e.g., <b>Offset by 245″ W,
+120″ N</b>.  The chart stays in the drop-down until you get another one, even
+when the images are cleared.  Getting it takes a few seconds and needs an
+internet connection; if it fails, the <b>Log Tab</b> says why.</p>
 
 <p> The right side allows you to quickly find a target near the telescope's
 current position.  Typically, you will use the <b>Pointing *</b> or
@@ -219,7 +222,9 @@ drastic):</p>
 
 <ul> <li>Use the <b>Get Finding Chart</b> button in the <b>Slew Tab</b> of the
 Focus GUI (see above) and determine the coarse telescope offset needed to get
-the star in the field of view.  Use POCO to offset the telescope.</li>
+the star in the field of view: with the mouse pointer on the chart where the
+center of your exposure falls, the box beside the pointer gives the offset.  Use
+POCO to offset the telescope.</li>
 
 <li>Click the "Object Not Found…" button in POCO, which will provide a list of
 things to check.</li>

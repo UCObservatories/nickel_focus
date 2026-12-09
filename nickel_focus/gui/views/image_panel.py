@@ -13,7 +13,6 @@ from astropy.visualization import (
 )
 
 from nickel_focus import pointing
-from nickel_focus.finding_chart import sky_text
 from nickel_focus.focus import STAMP_SIZE_FWHM
 from nickel_focus.gui.qt import QtCore, QtGui, QtWidgets
 
@@ -818,8 +817,12 @@ class ImagePanel(QtWidgets.QWidget):
         The pixel-value readout's text for data coordinates ``(xdata,
         ydata)``: ``'x, y: value'``, with the 0-based pixel containing that
         point and its raw value, or just ``'x, y'`` if the displayed exposure
-        has no raw data.  None if nothing is displayed or the point is off the
-        image.
+        has no raw data.  On the finding chart, instead, the telescope offset
+        (to the nearest arcsecond) that would bring the target to the CCD's
+        center if the center of an exposure falls under the pointer, e.g.
+        ``'Offset by 245″ W, 120″ N'`` (see
+        :meth:`~nickel_focus.finding_chart.FindingChart.offset_to_target`).
+        None if nothing is displayed or the point is off the image.
         """
         if not self._displaying() or xdata is None or ydata is None:
             return None
@@ -830,7 +833,8 @@ class ImagePanel(QtWidgets.QWidget):
         if not (0 <= col < nx and 0 <= row < ny):
             return None
         if self._showing_chart:
-            return f'{sky_text(self._chart.sky(xdata, ydata))}: {data[row, col]:.7g}'
+            east, north = self._chart.offset_to_target(xdata, ydata)
+            return f'Offset by {pointing.offset_text(east, north, decimals=0)}'
         if self._current.raw is None:
             return f'{col}, {row}'
         return f'{col}, {row}: {self._current.raw[row, col]:.7g}'
