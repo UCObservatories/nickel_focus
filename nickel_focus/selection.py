@@ -26,9 +26,17 @@ matched as the same star.  Probably more than needed.
 
 LIMIT_PADDING = 0.3
 """
-How far the focus curve's fixed FWHM range extends beyond the best fit's
-range, above and below, as a fraction of that range (see
-:meth:`StarSelection.plot_limits`).
+How far the focus curve's FWHM range extends beyond the range of what's
+plotted (points, fitted curve, and best focus), above and below, as a
+fraction of that range (see :meth:`StarSelection.plot_limits`).
+"""
+
+BEST_FOCUS_REACH = 1.
+"""
+How far beyond the measured focus values the best focus may lie and still be
+included in the focus curve's limits, as a multiple of their range (see
+:meth:`StarSelection.plot_limits`): a best focus further out (e.g. from a
+poor fit) would squash the data into a corner, so it's left out.
 """
 
 FOCUS_MARGIN = 0.05
@@ -249,16 +257,18 @@ class StarSelection:
 
     def plot_limits(self):
         """
-        Fixed limits for the focus curve, so they don't change as stars are
-        added or removed, based on the current best fit (the Controller asks
-        when a sequence finishes, when the fit is the first star's).
+        Limits for the focus curve that show everything plotted: every
+        selected star's points, the fitted curve, and the best focus.  The
+        Controller sets them each time the plotted data change.
 
-        The FWHM range is the fitted curve's full range over the plotted
-        focus values (its minimum to its highest point), extended by
-        :data:`LIMIT_PADDING` of that range above and below, but never below
-        0.  Without a fit (fewer than three points), the measured points'
-        range is used instead.  The focus range is the measured exposures'
-        focus values, with :data:`FOCUS_MARGIN` on each side.
+        - **Focus:** the measured exposures' focus values, extended to the
+          best focus if it lies within :data:`BEST_FOCUS_REACH` times their
+          range of them, with :data:`FOCUS_MARGIN` on each side.
+        - **FWHM:** the range of the points, the fitted curve over that
+          focus range, and (if included above) the best focus, extended by
+          :data:`LIMIT_PADDING` of that range above and below, but never
+          below 0.  Without a fit (fewer than three points), the points
+          alone.
 
         Returns
         -------
@@ -269,22 +279,26 @@ class StarSelection:
         points = self.points()
         if not points:
             return None
-        point_focus = [p.focus_value for p in points]
+        measured = [r.focus_value for r in self.results if r.measured]
+        focus_low, focus_high = min(measured), max(measured)
+        fwhms = [p.fwhm for p in points]
         try:
-            a, b, c, *_ = self.fit()
+            a, b, c, best_focus, best_fwhm = self.fit()
         except (ValueError, ZeroDivisionError):
-            fwhms = np.array([p.fwhm for p in points])
+            pass
         else:
-            # The curve as drawn: over the plotted focus values.
-            x = np.linspace(min(point_focus), max(point_focus), 200)
-            fwhms = a * x**2 + b * x + c
+            reach = BEST_FOCUS_REACH * (focus_high - focus_low)
+            if focus_low - reach <= best_focus <= focus_high + reach:
+                focus_low, focus_high = min(focus_low, best_focus), max(focus_high, best_focus)
+                fwhms.append(best_fwhm)
+            # The curve as drawn: over that focus range.
+            x = np.linspace(focus_low, focus_high, 200)
+            fwhms.extend(a * x**2 + b * x + c)
         low, high = float(np.min(fwhms)), float(np.max(fwhms))
         padding = LIMIT_PADDING * (high - low)
         if padding == 0:
             # A flat range (e.g. a single point).
             padding = 0.1 * abs(high) or 1.
-        measured = [r.focus_value for r in self.results if r.measured]
-        focus_low, focus_high = min(measured), max(measured)
         margin = FOCUS_MARGIN * (focus_high - focus_low) or 1.
         return (
             (float(focus_low - margin), float(focus_high + margin)),

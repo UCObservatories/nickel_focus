@@ -2179,18 +2179,54 @@ def _flat(limits):
     return [value for pair in limits for value in pair]
 
 
-def test_curve_limits_are_fixed_when_the_sequence_finishes(qapp, three_star_sweep):
-    window, controller = _three_star_replay(three_star_sweep)
+def _shows_everything(window, controller):
+    """Whether the focus curve's limits are current and show every plotted point."""
     ax = window.curve_panel.ax
-    expected = controller._selection.plot_limits()
-    assert _flat((ax.get_xlim(), ax.get_ylim())) == pytest.approx(_flat(expected)), \
-        'the limits should be fixed once the sequence finishes'
+    (focus_low, focus_high), (fwhm_low, fwhm_high) = ax.get_xlim(), ax.get_ylim()
+    current = _flat((ax.get_xlim(), ax.get_ylim())) == pytest.approx(
+        _flat(controller._selection.plot_limits()))
+    return current and all(
+        focus_low <= p.focus_value <= focus_high and fwhm_low <= p.fwhm <= fwhm_high
+        for p in controller._selection.points()
+    )
 
-    window.image_panel.starAdded.emit(70., 40.)
-    window.image_panel.starRemoved.emit(30., 30.)
-    window.image_panel.starRemoved.emit(70., 40.)
-    assert _flat((ax.get_xlim(), ax.get_ylim())) == pytest.approx(_flat(expected)), \
-        'adding and removing stars should not move the limits'
+
+def test_curve_limits_follow_adding_and_removing_stars(qapp, three_star_sweep):
+    window, controller = _three_star_replay(three_star_sweep)
+    assert _shows_everything(window, controller), \
+        'the limits should show every point once the sequence finishes'
+
+    for change in (lambda: window.image_panel.starAdded.emit(70., 40.),
+                   lambda: window.image_panel.starAdded.emit(50., 75.),
+                   lambda: window.image_panel.starRemoved.emit(30., 30.)):
+        change()
+        assert _shows_everything(window, controller), \
+            'after each star added or removed, the limits should show every point'
+
+
+def test_curve_limits_follow_each_single_exposure(qapp, fake_hardware):
+    window = MainWindow()
+    controller = Controller(window)
+
+    for focus_value in (330., 345., 360., 380.):
+        _single(controller, focus_value)
+        assert _shows_everything(window, controller), \
+            f'after the exposure at {focus_value:.0f}, the limits should show every point'
+
+
+def test_curve_limits_follow_each_sequence_step(qapp, three_star_sweep):
+    window, controller = _make_controller(three_star_sweep)
+    checks = []
+
+    def check(result):
+        checks.append(_shows_everything(window, controller))
+
+    controller.start_focus_sequence()
+    # Connected after the Controller's slot, so it runs after it.
+    controller.focus_worker.stepComplete.connect(check)
+    _wait_for_focus_worker(controller)
+
+    assert checks and all(checks), 'after every step, the limits should show every point'
 
 
 def test_curve_limits_are_recalculated_when_remeasured(qapp, three_star_sweep):

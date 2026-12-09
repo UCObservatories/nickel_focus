@@ -22,13 +22,13 @@ class FocusCurvePanel(QtWidgets.QWidget):
     :func:`~nickel_focus.focus.centroid_outliers`) are drawn as a distinct
     color/marker.
 
-    The plot limits are set by the measured points alone while a sequence
-    runs, and the fitted curve and best focus are drawn within them, and may
-    fall outside.  Once the sequence (or a remeasurement) finishes, the
-    Controller fixes them (see
-    :meth:`~nickel_focus.gui.views.focus_curve_panel.FocusCurvePanel.fix_limits`),
-    so adding and removing stars doesn't move them; :meth:`reset` releases
-    them.
+    The Controller sets the plot limits each time the points change (see
+    :meth:`set_points` and
+    :meth:`~nickel_focus.selection.StarSelection.plot_limits`), so that every
+    point, the fitted curve, and the best focus are in view.  Without them
+    (e.g. after :meth:`reset`), the limits follow the points alone.  The
+    fitted curve is drawn over the points' focus values, extended to the best
+    focus when that lies within the focus limits.
 
     The left axis is FWHM in pixels; the right axis (:attr:`ax_arcsec`, a
     ``twinx`` of :attr:`ax`) gives the same in arcseconds, at
@@ -73,7 +73,7 @@ class FocusCurvePanel(QtWidgets.QWidget):
         self._binnings.append(result.binning)
         self._render()
 
-    def set_points(self, points, binnings):
+    def set_points(self, points, binnings, limits=None):
         """
         Replace the plotted points and redraw.
 
@@ -85,15 +85,21 @@ class FocusCurvePanel(QtWidgets.QWidget):
         binnings : :obj:`list`
             Each point's exposure binning (an :obj:`int` or None), for the
             right axis.
+        limits : :obj:`tuple`, optional
+            New plot limits, ``(focus_limits, fwhm_limits)`` (see
+            :meth:`fix_limits`), set before redrawing; without them, the
+            limits are unchanged.
         """
         self._results = list(points)
         self._binnings = list(binnings)
+        if limits is not None:
+            self._fixed_limits = (tuple(limits[0]), tuple(limits[1]))
         self._render()
 
     def fix_limits(self, focus_limits, fwhm_limits):
         """
-        Fix the plot limits (e.g. once a sequence has finished), so they no
-        longer follow the points; :meth:`reset` releases them.
+        Fix the plot limits, so they no longer follow the points, and redraw;
+        :meth:`reset` releases them.
 
         Parameters
         ----------
@@ -179,7 +185,12 @@ class FocusCurvePanel(QtWidgets.QWidget):
             except (ValueError, ZeroDivisionError):
                 pass
             else:
-                x_smooth = np.linspace(min(focus_values), max(focus_values), 50)
+                # Over the points, extended to the best focus if it's in view.
+                x_low, x_high = min(focus_values), max(focus_values)
+                view_low, view_high = self.ax.get_xlim()
+                if view_low <= x_vertex <= view_high:
+                    x_low, x_high = min(x_low, x_vertex), max(x_high, x_vertex)
+                x_smooth = np.linspace(x_low, x_high, 50)
                 y_smooth = a*x_smooth**2 + b*x_smooth + c
                 self.ax.plot(x_smooth, y_smooth, 'r-')
                 self.ax.scatter(

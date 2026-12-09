@@ -1034,11 +1034,6 @@ class Controller(QtCore.QObject):
             )
         log.info(text)
         self._refit(quiet=True)
-        # Limits fixed earlier (e.g. when a sequence ended) might leave out the
-        # new point.
-        limits = self._selection.plot_limits()
-        if limits is not None:
-            self.window.curve_panel.fix_limits(*limits)
 
     def _new_dataset_reason(self, result):
         """
@@ -1066,8 +1061,12 @@ class Controller(QtCore.QObject):
     def _show_selection(self):
         """
         Show the selected stars: their boxes on the image panel, their pooled
-        points on the focus curve, and the displayed exposure's mean FWHM on
-        the Single tab.
+        points on the focus curve -- with limits that show every point, the
+        fitted curve, and the best focus (see
+        :meth:`~nickel_focus.selection.StarSelection.plot_limits`), set anew
+        with every change: each sequence or remeasurement step, each single
+        exposure, and each star added or removed -- and the displayed
+        exposure's mean FWHM on the Single tab.
         """
         sel = self._selection
         boxes = {}
@@ -1076,8 +1075,10 @@ class Controller(QtCore.QObject):
         self.window.image_panel.set_star_boxes(boxes)
         if sel is not None:
             points = sel.points()
+            # The limits follow every change, so everything plotted is in view.
             self.window.curve_panel.set_points(
-                points, [sel.results[p.exposure].binning for p in points]
+                points, [sel.results[p.exposure].binning for p in points],
+                limits=sel.plot_limits()
             )
         self._update_single_fwhm()
 
@@ -1185,19 +1186,11 @@ class Controller(QtCore.QObject):
         (a signal every :class:`PySide6.QtCore.QThread` provides automatically,
         emitted once
         :meth:`~nickel_focus.gui.model.focus_worker.FocusWorker.run` returns):
-        release the worker and restore hardware exclusivity.  When a sequence
-        has been run or remeasured (however it ended), fix the focus curve's
-        limits (see :meth:`~nickel_focus.selection.StarSelection.plot_limits`),
-        so that adding and removing stars doesn't move them.
+        release the worker and restore hardware exclusivity.  (The focus
+        curve's limits are already current: they're set with every change to
+        the plotted data; see
+        :meth:`~nickel_focus.gui.controller.Controller._show_selection`.)
         """
-        worker = self.focus_worker
-        if (
-            worker is not None and worker.mode in ('step', 'reanalyze')
-            and worker.focus_sequence is self.focus_sequence and self._selection is not None
-        ):
-            limits = self._selection.plot_limits()
-            if limits is not None:
-                self.window.curve_panel.fix_limits(*limits)
         if self.focus_worker is not None:
             # QThread.wait() blocks (briefly) until the OS thread has
             # actually terminated. `finished` already means `run()` has
