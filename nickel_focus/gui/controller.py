@@ -22,7 +22,7 @@ from nickel_focus.services import NickelPoco, NSciCam, ktl_available
 from nickel_focus.services.nscicam import ExposureConfig
 from nickel_focus.gui.ktl_bridge import KTLBridge
 from nickel_focus.gui.log_handler import QtLogHandler
-from nickel_focus.finding_chart import CCD_FIELD, FINDING_CHART_SIZE
+from nickel_focus.finding_chart import CCD_FIELD, FINDING_CHART_SIZE, sky_text
 from nickel_focus.gui.model.finding_chart_worker import FindingChartWorker
 from nickel_focus.gui.model.focus_worker import FocusWorker
 from nickel_focus.gui.model.mark_centered_worker import MarkCenteredWorker
@@ -557,7 +557,10 @@ class Controller(QtCore.QObject):
         field's stars are unrelated to the old pixel position.  It also queues
         the images and measurements to be cleared when the next image arrives
         (see :meth:`~nickel_focus.gui.controller.Controller._queue_clear`),
-        whether or not the move succeeds.
+        whether or not the move succeeds.  A finding chart of a different
+        target (see
+        :meth:`~nickel_focus.gui.controller.Controller._remove_finding_chart_for_another_target`)
+        is removed at once.
         """
         if self._busy():
             return  # hardware exclusivity: something is already running
@@ -573,6 +576,7 @@ class Controller(QtCore.QObject):
         self._clear_marked_source()
         self._clear_pointing_offset()
         self._queue_clear('Move to Target')
+        self._remove_finding_chart_for_another_target(target)
         # Offsets applied to the last target say nothing about the next one.
         self._last_applied_offset = None
         # A new target clears any relative offset, so there's nothing to mark.
@@ -625,6 +629,23 @@ class Controller(QtCore.QObject):
         self._set_running(True)
         self.window.control_panel.set_finding_chart_progress(True)
         self.chart_worker.start()
+
+    def _remove_finding_chart_for_another_target(self, target):
+        """
+        Remove the image panel's finding chart if it's of a different target:
+        one more than :attr:`MAX_TARGET_OFFSET_ARCMIN` from ``target`` (a
+        :class:`~astropy.coordinates.SkyCoord`, the new target).  A chart of
+        the same target (e.g. when it's acquired again) is kept.
+        """
+        chart = self.window.image_panel.finding_chart
+        if chart is None:
+            return
+        distance = chart.target.separation(target).to_value('arcmin')
+        if distance <= self.MAX_TARGET_OFFSET_ARCMIN:
+            return
+        self.window.image_panel.clear_finding_chart()
+        log.info(f'Removed the finding chart for {chart.name or sky_text(chart.target)}: the new '
+                 f'target is {distance:.1f}′ away.')
 
     def _on_chart_finished(self, chart):
         """
@@ -1013,11 +1034,6 @@ class Controller(QtCore.QObject):
             )
         log.info(text)
         self._refit(quiet=True)
-        # Limits fixed earlier (e.g. when a sequence ended) might leave out the
-        # new point.
-        limits = self._selection.plot_limits()
-        if limits is not None:
-            self.window.curve_panel.fix_limits(*limits)
 
     def _new_dataset_reason(self, result):
         """
@@ -1045,8 +1061,12 @@ class Controller(QtCore.QObject):
     def _show_selection(self):
         """
         Show the selected stars: their boxes on the image panel, their pooled
-        points on the focus curve, and the displayed exposure's mean FWHM on
-        the Single tab.
+        points on the focus curve -- with limits that show every point, the
+        fitted curve, and the best focus (see
+        :meth:`~nickel_focus.selection.StarSelection.plot_limits`), set anew
+        with every change: each sequence or remeasurement step, each single
+        exposure, and each star added or removed -- and the displayed
+        exposure's mean FWHM on the Single tab.
         """
         sel = self._selection
         boxes = {}
@@ -1055,8 +1075,10 @@ class Controller(QtCore.QObject):
         self.window.image_panel.set_star_boxes(boxes)
         if sel is not None:
             points = sel.points()
+            # The limits follow every change, so everything plotted is in view.
             self.window.curve_panel.set_points(
-                points, [sel.results[p.exposure].binning for p in points]
+                points, [sel.results[p.exposure].binning for p in points],
+                limits=sel.plot_limits()
             )
         self._update_single_fwhm()
 
@@ -1164,19 +1186,11 @@ class Controller(QtCore.QObject):
         (a signal every :class:`PySide6.QtCore.QThread` provides automatically,
         emitted once
         :meth:`~nickel_focus.gui.model.focus_worker.FocusWorker.run` returns):
-        release the worker and restore hardware exclusivity.  When a sequence
-        has been run or remeasured (however it ended), fix the focus curve's
-        limits (see :meth:`~nickel_focus.selection.StarSelection.plot_limits`),
-        so that adding and removing stars doesn't move them.
+        release the worker and restore hardware exclusivity.  (The focus
+        curve's limits are already current: they're set with every change to
+        the plotted data; see
+        :meth:`~nickel_focus.gui.controller.Controller._show_selection`.)
         """
-        worker = self.focus_worker
-        if (
-            worker is not None and worker.mode in ('step', 'reanalyze')
-            and worker.focus_sequence is self.focus_sequence and self._selection is not None
-        ):
-            limits = self._selection.plot_limits()
-            if limits is not None:
-                self.window.curve_panel.fix_limits(*limits)
         if self.focus_worker is not None:
             # QThread.wait() blocks (briefly) until the OS thread has
             # actually terminated. `finished` already means `run()` has

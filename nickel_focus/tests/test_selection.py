@@ -220,3 +220,52 @@ def test_plot_limits_with_no_points(three_star_results):
     sel = StarSelection(three_star_results)
     sel.remove(0, 30., 30.)
     assert sel.plot_limits() is None, 'with no points there should be no limits'
+
+
+def _within(limits, focus_value, fwhm):
+    (focus_low, focus_high), (fwhm_low, fwhm_high) = limits
+    return focus_low <= focus_value <= focus_high and fwhm_low <= fwhm <= fwhm_high
+
+
+def test_plot_limits_include_points_off_the_curve(three_star_results):
+    # One poor exposure, far above the curve the others follow.
+    results = list(three_star_results)
+    results[2] = dataclasses.replace(results[2], fwhm=results[2].fwhm + 20.)
+    sel = StarSelection(results)
+
+    limits = sel.plot_limits()
+
+    assert all(_within(limits, p.focus_value, p.fwhm) for p in sel.points()), \
+        'every point should be within the limits, however far from the curve'
+
+
+def _one_sided(three_star_results, best):
+    """The results with FWHMs on a curve whose minimum is at ``best``."""
+    return [dataclasses.replace(r, fwhm=3. + 0.01 * (r.focus_value - best)**2)
+            for r in three_star_results]
+
+
+def test_plot_limits_include_a_nearby_best_focus(three_star_results):
+    # Measured at 340-360, with the best focus at 375: within one range (20)
+    # of the measured values.
+    sel = StarSelection(_one_sided(three_star_results, 375.))
+    *_, best_focus, best_fwhm = sel.fit()
+
+    limits = sel.plot_limits()
+
+    assert best_focus == pytest.approx(375., abs=0.5), 'setup: the best focus should be at 375'
+    assert _within(limits, best_focus, best_fwhm), \
+        'a best focus near the measured values should be within the limits'
+    assert all(_within(limits, p.focus_value, p.fwhm) for p in sel.points()), \
+        'every point should still be within the limits'
+
+
+def test_plot_limits_leave_out_a_distant_best_focus(three_star_results):
+    # Best focus at 420: more than one range (20) beyond the measured 340-360.
+    sel = StarSelection(_one_sided(three_star_results, 420.))
+
+    (focus_low, focus_high), _ = sel.plot_limits()
+
+    assert (focus_low, focus_high) == pytest.approx((339., 361.)), \
+        'a distant best focus should not stretch the focus range'
+    assert selection.BEST_FOCUS_REACH == 1., 'the best focus should be shown within one range'

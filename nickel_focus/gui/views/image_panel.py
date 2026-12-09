@@ -663,8 +663,9 @@ class ImagePanel(QtWidgets.QWidget):
         """
         Add (or replace) the finding chart, the first entry in the exposure
         drop-down (labeled with :attr:`~nickel_focus.finding_chart.FindingChart.label`),
-        and display it.  It stays until replaced, whatever else is cleared
-        (see :meth:`reset`).
+        and display it.  It stays until replaced or removed (see
+        :meth:`clear_finding_chart`), whatever else is cleared (see
+        :meth:`reset`).
 
         Parameters
         ----------
@@ -680,6 +681,36 @@ class ImagePanel(QtWidgets.QWidget):
         self.exposure_combo.blockSignals(False)
         self._chart = chart
         self.show_finding_chart()
+
+    def clear_finding_chart(self):
+        """
+        Remove the finding chart, if any, from the exposure drop-down.  If it
+        was displayed, display the most recently added exposure instead (or
+        nothing, if there are none).
+        """
+        if self._chart is None:
+            return
+        was_showing = self._showing_chart
+        self.exposure_combo.blockSignals(True)
+        self.exposure_combo.removeItem(0)
+        self._chart = None
+        self._showing_chart = False
+        latest = self._latest_result
+        if was_showing and latest is not None:
+            self.exposure_combo.setCurrentIndex(self._results.index(latest))
+        self.exposure_combo.blockSignals(False)
+        if not was_showing:
+            return
+        if latest is not None:
+            self.show_result(latest)
+            return
+        self._current = None
+        self._data_shape = None
+        self._update_key_indicator()
+        self._hide_readout()
+        self.ax.clear()
+        self.canvas.draw_idle()
+        self.displayedResultChanged.emit(None)
 
     def show_finding_chart(self):
         """

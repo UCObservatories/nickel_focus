@@ -242,3 +242,24 @@ def test_fixed_limits_hold_until_reset(qapp, focus_sweep):
     panel.reset()
     panel.set_points(results[:2], [r.binning for r in results[:2]])
     assert panel.ax.get_ylim() != (0., 20.), 'after a reset the limits should follow the points'
+
+
+def _curve_x(panel):
+    """The focus values the fitted (red) curve is drawn over."""
+    lines = [line for line in panel.ax.get_lines() if line.get_color() == 'r']
+    return lines[0].get_xdata()
+
+
+def test_the_curve_extends_to_a_best_focus_in_view(qapp):
+    # Measured at 340-360 only, on a curve whose minimum is at 375.
+    points = [types.SimpleNamespace(focus_value=f, fwhm=3. + 0.01 * (f - 375.)**2,
+                                    is_outlier=False) for f in (340., 345., 350., 355., 360.)]
+    panel = FocusCurvePanel()
+
+    panel.set_points(points, [2] * 5, limits=((330., 380.), (0., 20.)))
+    assert max(_curve_x(panel)) == pytest.approx(375., abs=0.5), \
+        'with the best focus in view, the curve should be drawn out to it'
+
+    panel.set_points(points, [2] * 5, limits=((330., 370.), (0., 20.)))
+    assert max(_curve_x(panel)) == pytest.approx(360.), \
+        'with the best focus out of view, the curve should cover only the points'
