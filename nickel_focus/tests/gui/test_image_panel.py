@@ -3,18 +3,21 @@ import dataclasses
 import types
 
 import pytest
+from astropy.coordinates import SkyCoord
 from astropy.io import fits
+from astropy.wcs import WCS
 from matplotlib.backend_bases import KeyEvent, MouseEvent
 from matplotlib.colors import to_rgba
 import numpy as np
 
 from nickel_focus import focus
+from nickel_focus.finding_chart import FindingChart
 from nickel_focus import pointing
 from nickel_focus.gui.qt import QtCore, QtGui, QtWidgets
 from nickel_focus.gui.views.image_panel import (
     CROSSHAIR_SIZE, ElidingComboBox, ImagePanel, crosshair_cursor
 )
-from nickel_focus.tests.conftest import gaussian_frame
+from nickel_focus.tests.conftest import gaussian_frame, survey_hdu
 
 
 def _step_results(focus_sweep):
@@ -864,3 +867,124 @@ def test_the_crosshair_is_red_and_larger_than_the_system_one(qapp):
         'the pixel pointed at should not be hidden'
     assert image.pixelColor(2, 2).alpha() == 0, \
         'only the crosshair should be drawn'
+
+
+# -- the finding chart ---------------------------------------------------------------
+
+CHART_TARGET = SkyCoord('22:29:10.103', '+26:45:47.78', unit=('hourangle', 'deg'))
+
+
+def _finding_chart(name='Pointing22'):
+    """A small synthetic finding chart (120 pixels of 9 arcsec: 18 arcmin)."""
+    hdu = survey_hdu(CHART_TARGET, pixels=120, scale_arcsec=9.)
+    return FindingChart(target=CHART_TARGET, name=name, data=hdu.data[::-1].astype(float),
+                        wcs=WCS(hdu.header), survey='DSS')
+
+
+def _combo_texts(panel):
+    return [panel.exposure_combo.itemText(i) for i in range(panel.exposure_combo.count())]
+
+
+def test_the_finding_chart_is_listed_first_and_shown(qapp, focus_sweep):
+    results = _step_results(focus_sweep)
+    panel = ImagePanel()
+    shown = []
+    panel.displayedResultChanged.connect(shown.append)
+    panel.add_result(results[0])
+
+    panel.set_finding_chart(_finding_chart())
+
+    assert _combo_texts(panel)[0] == 'Finding chart: Pointing22', \
+        'the chart should be the first entry, labeled as the finding chart'
+    assert panel.showing_finding_chart and panel.current_result is None, \
+        'the chart should be displayed, and no exposure'
+    assert shown[-1] is None, 'displaying the chart should announce that no exposure is shown'
+    box = [p for p in panel.ax.patches if p.get_edgecolor()[:3] == (0., 1., 0.)]
+    assert len(box) == 1, 'the CCD field should be boxed on the chart'
+    x, y, size = panel.finding_chart.ccd_box()
+    assert box[0].get_width() == pytest.approx(size) and box[0].get_xy() == (
+        pytest.approx(x - size / 2), pytest.approx(y - size / 2)), \
+        'the box should be the CCD field, centered on the target'
+
+
+def test_switching_between_the_chart_and_exposures(qapp, focus_sweep):
+    results = _step_results(focus_sweep)
+    panel = ImagePanel()
+    for result in results[:2]:
+        panel.add_result(result)
+    panel.set_finding_chart(_finding_chart())
+
+    panel.exposure_combo.setCurrentIndex(2)
+    assert panel.current_result is results[1] and not panel.showing_finding_chart, \
+        'picking an exposure should show it, after the chart entry'
+    panel.exposure_combo.setCurrentIndex(0)
+    assert panel.showing_finding_chart, 'picking the chart entry should show the chart'
+
+    panel.add_result(results[2])
+    assert panel.showing_finding_chart, 'a new sequence step should not replace the chart'
+    panel.add_result(results[3], show=True)
+    assert panel.current_result is results[3], 'a single exposure should be shown over the chart'
+    assert _combo_texts(panel) == ['Finding chart: Pointing22'] + [
+        panel.exposure_label(r) for r in results[:4]], \
+        'the exposures should follow the chart entry, sorted by focus'
+
+    updated = dataclasses.replace(results[1], object_name='renamed')
+    panel.update_result(updated)
+    assert _combo_texts(panel)[2] == panel.exposure_label(updated), \
+        'updating an exposure should update its own entry, not the one before it'
+
+
+def test_the_finding_chart_survives_a_reset_and_is_replaced(qapp, focus_sweep):
+    results = _step_results(focus_sweep)
+    panel = ImagePanel()
+    panel.set_finding_chart(_finding_chart())
+    panel.add_result(results[0])
+
+    panel.reset()
+
+    assert _combo_texts(panel) == ['Finding chart: Pointing22'], \
+        'clearing the exposures should keep the chart'
+    assert panel.showing_finding_chart, 'the chart should stay displayed'
+    panel.set_finding_chart(_finding_chart('Focusing03'))
+    assert _combo_texts(panel) == ['Finding chart: Focusing03'], \
+        'a new chart should replace the old one'
+
+
+def test_the_chart_readout_gives_the_sky_position(qapp):
+    panel = ImagePanel()
+    chart = _finding_chart()
+    panel.set_finding_chart(chart)
+    x, y = chart.pixel(CHART_TARGET)
+
+    text = panel.readout_text(x, y)
+
+    assert text.startswith('22:29:10.1 +26:45:48: '), \
+        'the readout should give the RA and Dec under the pointer'
+    assert panel.readout_text(-5., 3.) is None, 'off the chart there should be no readout'
+
+
+def test_star_keys_are_ignored_on_the_chart(qapp):
+    panel = ImagePanel()
+    panel.set_selection_enabled(True)
+    panel.set_finding_chart(_finding_chart())
+    emitted = []
+    for signal in (panel.sourceSelected, panel.starAdded, panel.starRemoved,
+                   panel.pointingStarSelected):
+        signal.connect(lambda x, y: emitted.append((x, y)))
+
+    for key in 'madp':
+        panel._on_key_press(types.SimpleNamespace(key=key, inaxes=panel.ax, xdata=50., ydata=50.))
+
+    assert emitted == [], "'m', 'a', 'd', and 'p' act on exposures, not the chart"
+
+
+def test_the_frame_is_gray_on_the_chart(qapp, focus_sweep):
+    window, panel = _shown_panel(qapp)
+    panel.set_selection_enabled(True)
+    panel.set_finding_chart(_finding_chart())
+    _hover(qapp, panel)
+
+    assert _shows(panel, 'busy'), "on the chart only 'r' works, so the frame should be gray"
+    panel.add_result(_step_results(focus_sweep)[0], show=True)
+    assert _shows(panel, 'active'), 'back on an exposure, every key should work again'
+    window.close()

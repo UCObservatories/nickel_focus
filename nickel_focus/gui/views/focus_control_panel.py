@@ -696,8 +696,9 @@ class FocusControlPanel(QtWidgets.QWidget):
     :func:`~nickel_focus.slew.find_nearest_target`, mirroring
     :class:`~nickel_focus.scripts.slew_to_nearest.NickelSlewToNearest`: a live
     "current position" display and a manually-editable RA/Dec target with its
-    own "Move to Target" button on the left, with an "Offset by ..." button
-    below it that applies a pending pointing offset (see
+    own "Move to Target" button on the left, with "Get Finding Chart" below it
+    (see :attr:`findingChartRequested`), and below that an "Offset by ..."
+    button that applies a pending pointing offset (see
     :meth:`~nickel_focus.gui.views.focus_control_panel.FocusControlPanel.show_pointing_offset`);
     a starlist file/browse field, an
     object-name search string, and the three "Find nearest..." buttons (which
@@ -763,6 +764,10 @@ class FocusControlPanel(QtWidgets.QWidget):
         Emitted when Grid/Auto's "Interrupt" is clicked.
     takeSingleExposureRequested : :class:`PySide6.QtCore.Signal`
         Emitted with a focus value when Single's "Acquire" is clicked.
+    findingChartRequested : :class:`PySide6.QtCore.Signal`
+        Emitted with ``(ra_text, dec_text)`` when the Slew tab's "Get Finding
+        Chart" is clicked; the Controller should retrieve a finding chart
+        centered there (named by :meth:`get_target_name`).
     moveToTargetRequested : :class:`PySide6.QtCore.Signal`
         Emitted with ``(ra_text, dec_text)`` when the Slew tab's "Move to
         Target" is clicked; the Controller should parse these and call
@@ -810,6 +815,7 @@ class FocusControlPanel(QtWidgets.QWidget):
     stopRequested = QtCore.Signal()
     takeSingleExposureRequested = QtCore.Signal(float)
     moveToTargetRequested = QtCore.Signal(str, str)
+    findingChartRequested = QtCore.Signal(str, str)
     findNearestObjectRequested = QtCore.Signal(str, str)
     findNearestPointingRequested = QtCore.Signal()
     findNearestFocusRequested = QtCore.Signal()
@@ -828,6 +834,9 @@ class FocusControlPanel(QtWidgets.QWidget):
 
     REPLAY_FOCUS_ENTRY = 'Entry'
     """The Replay tab's focus source that takes the focus grid as entered."""
+
+    FINDING_CHART_TEXT = 'Get Finding Chart'
+    """The Slew tab's finding-chart button's label (see :meth:`set_finding_chart_progress`)."""
 
     NO_CURRENT_FOCUS = 'Focus —'
     """The Single tab's current-focus label while there is no focus value."""
@@ -911,7 +920,7 @@ class FocusControlPanel(QtWidgets.QWidget):
         # The "go" buttons on the five actionable tabs, disabled while
         # anything is running.
         self._acquire_buttons = [
-            self.slew_move_button, self.slew_find_object_button,
+            self.slew_move_button, self.slew_chart_button, self.slew_find_object_button,
             self.slew_find_pointing_button, self.slew_find_focus_button,
             self.single_acquire_button, self.grid_acquire_button,
             self.auto_acquire_button, self.replay_load_button,
@@ -1087,8 +1096,17 @@ class FocusControlPanel(QtWidgets.QWidget):
             lambda: self.moveToTargetRequested.emit(*self.get_target_coordinates()),
         ))
 
+        # Gets a finding chart around the target (see findingChartRequested).
+        self.slew_chart_button = QtWidgets.QPushButton(self.FINDING_CHART_TEXT)
+        self.slew_chart_button.clicked.connect(self._if_accepted(
+            lambda: (self.slew_target_name_edit, self.slew_target_ra_edit,
+                     self.slew_target_dec_edit),
+            lambda: self.findingChartRequested.emit(*self.get_target_coordinates()),
+        ))
+
         position_layout = QtWidgets.QVBoxLayout()
-        _add_centered_label(position_layout, 'Current coordinates')
+        # The current position, with no heading: the "Target" heading below
+        # sets the target fields apart from it.
         position_layout.addLayout(current_row)
         _add_centered_label(position_layout, 'Target')
         position_layout.addLayout(name_row)
@@ -1100,6 +1118,7 @@ class FocusControlPanel(QtWidgets.QWidget):
         self.slew_offset_button.clicked.connect(self.applyPointingOffsetRequested.emit)
 
         position_layout.addLayout(_button_row(self.slew_move_button))
+        position_layout.addLayout(_button_row(self.slew_chart_button))
         position_layout.addLayout(_button_row(self.slew_offset_button))
         position_layout.addStretch(1)
         position_group = QtWidgets.QGroupBox()
@@ -1403,7 +1422,10 @@ class FocusControlPanel(QtWidgets.QWidget):
             '<b>Slew</b> — move the telescope to a target. Enter RA/Dec '
             'directly, or use "Find nearest..." to search a starlist '
             '(the packaged pointing/focus catalog by default) and fill '
-            'them in, then press "Move to Target."<br><br>'
+            'them in, then press "Move to Target." "Get Finding Chart" '
+            'shows an 18\u2032 survey image around the target in the image '
+            'panel (it needs an internet connection), with the CCD field '
+            'boxed, to help find the target if it is outside the field.<br><br>'
             '<b>Pointing offset</b> — after a Single exposure, hover over '
             "the star that should be at the center of the image and press 'p'. "
             'A line from the star to the image center shows the offset, which '
@@ -1791,6 +1813,17 @@ class FocusControlPanel(QtWidgets.QWidget):
         }[sequence_type]
         count = f'{step}' if total is None else f'{step}/{total}'
         button.setText(f'{verb} {count} ...')
+
+    def set_finding_chart_progress(self, retrieving):
+        """
+        Label the Slew tab's finding-chart button ``'Getting finding chart
+        ...'`` while one is being retrieved, and ``'Get Finding Chart'``
+        otherwise.  (Like every action button, it's disabled while anything
+        runs; see :meth:`set_running`.)
+        """
+        self.slew_chart_button.setText(
+            'Getting finding chart ...' if retrieving else self.FINDING_CHART_TEXT
+        )
 
     def reset_sequence_progress(self):
         """Return the Grid, Auto, and Replay start buttons to "Acquire" and "Load"."""

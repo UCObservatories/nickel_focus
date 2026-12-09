@@ -4,20 +4,23 @@ import re
 from pathlib import Path
 import types
 
-from astropy.coordinates import Angle
+from astropy.coordinates import Angle, SkyCoord
 from astropy.io import fits
+from astropy.wcs import WCS
 import numpy as np
 import pytest
 
 from nickel_focus import focus
 from nickel_focus import log
 from nickel_focus import pointing
+from nickel_focus.finding_chart import FindingChart
+from nickel_focus.gui.model import finding_chart_worker
 from nickel_focus.gui.log_handler import QtLogHandler
 from nickel_focus.gui.qt import QtCore
 from nickel_focus.gui.views.main_window import MainWindow
 from nickel_focus.gui import controller as controller_module
 from nickel_focus.gui.controller import Controller
-from nickel_focus.tests.conftest import three_star_frame
+from nickel_focus.tests.conftest import survey_hdu, three_star_frame
 from nickel_focus.tests.gui.keyboard import type_and_enter, type_text
 
 
@@ -1838,7 +1841,7 @@ def test_mark_centered_marks_the_target(qapp, fake_hardware):
 
 def test_a_failed_mark_is_reported(qapp, fake_hardware, monkeypatch):
     window, controller = _applied_offset(fake_hardware)
-    fake_hardware['sim'].add_relative_offset(pointing.MAX_POINTING_OFFSET + 10., 0.)  # drift
+    fake_hardware['sim'].add_relative_offset(pointing.MAX_MARK_OFFSET + 10., 0.)  # drift
     _deliver_broadcasts(controller)
 
     controller.mark_centered()
@@ -2445,3 +2448,111 @@ def test_an_invalid_coordinate_is_logged(qapp, fake_hardware, caplog):
 
     assert any(r.levelname == 'WARNING' and 'Dec "north" is not valid' in r.getMessage()
                for r in caplog.records), 'an invalid value should be logged as a warning'
+
+
+# -- finding charts -------------------------------------------------------------------
+
+def _wait_for_chart_worker(controller, timeout_ms=5000):
+    worker = controller.chart_worker
+    if worker is None:
+        return
+    loop = QtCore.QEventLoop()
+    worker.finished.connect(loop.quit)
+    QtCore.QTimer.singleShot(timeout_ms, loop.quit)
+    loop.exec()
+
+
+@pytest.fixture
+def fake_skyview(monkeypatch):
+    """Replace the chart download with a synthetic chart, recording its calls."""
+    calls = []
+
+    def fetch(target, name=None):
+        calls.append((target, name))
+        hdu = survey_hdu(target, pixels=120, scale_arcsec=9.)
+        return FindingChart(target=target, name=name, data=hdu.data[::-1].astype(float),
+                            wcs=WCS(hdu.header), survey='DSS')
+
+    monkeypatch.setattr(finding_chart_worker, 'fetch_finding_chart', fetch)
+    return calls
+
+
+def test_get_finding_chart_shows_it(qapp, fake_hardware, fake_skyview):
+    window = MainWindow()
+    controller = Controller(window)
+    panel = window.control_panel
+    panel.show_nearest_target('22:29:10.10', '+26:45:47.8', 'Pointing22')
+
+    panel.slew_chart_button.click()
+    assert panel.slew_chart_button.text() == 'Getting finding chart ...', \
+        'the button should say the chart is being retrieved'
+    _wait_for_chart_worker(controller)
+
+    target, name = fake_skyview[0]
+    assert target.separation(SkyCoord('22:29:10.10', '+26:45:47.8',
+                                      unit=('hourangle', 'deg'))).arcsec < 0.01, \
+        "the chart should be centered on the Slew tab's target"
+    assert name == 'Pointing22', "the chart should be named after the Slew tab's target"
+    assert window.image_panel.showing_finding_chart, 'the chart should be displayed'
+    assert window.image_panel.exposure_combo.itemText(0) == 'Finding chart: Pointing22', \
+        'the chart should be listed as the finding chart'
+    assert 'the box marks the CCD field (5.7′)' in _log_text(window), 'the chart should be described'
+    assert panel.slew_chart_button.text() == 'Get Finding Chart', 'the label should be restored'
+    assert controller.chart_worker is None and panel.slew_move_button.isEnabled(), \
+        'the controls should be released once the chart arrives'
+
+
+def test_a_failed_finding_chart_is_reported(qapp, fake_hardware, monkeypatch):
+    def unreachable(target, name=None):
+        raise ConnectionError('SkyView could not be reached')
+
+    monkeypatch.setattr(finding_chart_worker, 'fetch_finding_chart', unreachable)
+    window = MainWindow()
+    controller = Controller(window)
+    panel = window.control_panel
+    panel.show_nearest_target('22:29:10.10', '+26:45:47.8', 'Pointing22')
+
+    panel.slew_chart_button.click()
+    _wait_for_chart_worker(controller)
+
+    assert 'Could not get the finding chart: SkyView could not be reached' in _log_text(window), \
+        'the failure should be reported'
+    assert not window.image_panel.showing_finding_chart, 'there should be no chart'
+    assert panel.slew_chart_button.text() == 'Get Finding Chart', 'the label should be restored'
+    assert controller.chart_worker is None, 'the worker should be released'
+
+
+def test_a_finding_chart_needs_a_target(qapp, fake_hardware, fake_skyview):
+    window = MainWindow()
+    controller = Controller(window)
+
+    controller.get_finding_chart('', '')
+
+    assert controller.chart_worker is None and fake_skyview == [], 'nothing should be retrieved'
+    assert 'enter the target RA and Dec first' in _log_text(window), 'the reason should be logged'
+
+
+def test_a_finding_chart_waits_for_other_actions(qapp, fake_hardware, fake_skyview):
+    window = MainWindow()
+    controller = Controller(window)
+    controller.slew_worker = types.SimpleNamespace()  # pretend a slew is running
+
+    controller.get_finding_chart('22:29:10.10', '+26:45:47.8')
+
+    assert controller.chart_worker is None and fake_skyview == [], \
+        'no chart should be retrieved while something else runs'
+    controller.slew_worker = None
+
+
+def test_the_finding_chart_survives_clearing(qapp, fake_hardware, fake_skyview):
+    window = MainWindow()
+    controller = Controller(window)
+    controller.get_finding_chart('22:29:10.10', '+26:45:47.8')
+    _wait_for_chart_worker(controller)
+    controller.take_single_exposure(345.)
+    _wait_for_focus_worker(controller)
+
+    controller.clear()
+
+    assert window.image_panel.finding_chart is not None, 'clearing should keep the chart'
+    assert window.image_panel.exposure_combo.count() == 1, 'only the chart should remain listed'

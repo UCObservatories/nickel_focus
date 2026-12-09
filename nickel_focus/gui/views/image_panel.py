@@ -13,6 +13,7 @@ from astropy.visualization import (
 )
 
 from nickel_focus import pointing
+from nickel_focus.finding_chart import sky_text
 from nickel_focus.focus import STAMP_SIZE_FWHM
 from nickel_focus.gui.qt import QtCore, QtGui, QtWidgets
 
@@ -206,6 +207,9 @@ class ImagePanel(QtWidgets.QWidget):
 
     POINTING_COLOR = 'cyan'
 
+    CCD_BOX_COLOR = 'lime'
+    """The color of the CCD's field of view drawn on the finding chart."""
+
     KEY_BORDER_WIDTH = 2
     """The width, in pixels, of the frame around the image (see :meth:`key_state`)."""
 
@@ -264,6 +268,8 @@ class ImagePanel(QtWidgets.QWidget):
         self._results = []          # StepResults, kept sorted by focus_value
         self._latest_result = None  # most recently *added* result (acquisition order)
         self._current = None        # currently displayed result
+        self._chart = None          # the finding chart (see set_finding_chart), or None
+        self._showing_chart = False  # whether the finding chart is displayed
         self._data_shape = None     # (ny, nx) of the currently displayed frame
         self._zoom = 1.0
         self._stretch_name = next(iter(self.STRETCHES))
@@ -395,7 +401,7 @@ class ImagePanel(QtWidgets.QWidget):
         and center positions apply to it).
         """
         self._pointing_offset = offset
-        if self._current is not None:
+        if self._displaying():
             self._render(reset_view=False)
 
     def set_star_boxes(self, boxes):
@@ -412,7 +418,7 @@ class ImagePanel(QtWidgets.QWidget):
             exposure missing from it has its own measured source boxed.
         """
         self._star_boxes = boxes
-        if self._current is not None:
+        if self._displaying():
             self._render(reset_view=False)
 
     def clear_pointing_offset(self):
@@ -420,7 +426,7 @@ class ImagePanel(QtWidgets.QWidget):
         if self._pointing_offset is None:
             return
         self._pointing_offset = None
-        if self._current is not None:
+        if self._displaying():
             self._render(reset_view=False)
 
     def set_selection_enabled(self, enabled):
@@ -443,7 +449,7 @@ class ImagePanel(QtWidgets.QWidget):
         """
         if not self.canvas.hasFocus():
             return 'inactive'
-        return 'active' if self._selection_enabled else 'busy'
+        return 'active' if self._selection_enabled and not self._showing_chart else 'busy'
 
     def eventFilter(self, watched, event):
         """
@@ -512,8 +518,10 @@ class ImagePanel(QtWidgets.QWidget):
         display it if ``show`` is True or this panel is currently tracking the
         most recently added exposure (see the class docstring).
         """
-        tracking_latest = (
-            show or self._current is None or self._current is self._latest_result
+        # Looking at the finding chart counts as browsing.
+        tracking_latest = show or (
+            not self._showing_chart
+            and (self._current is None or self._current is self._latest_result)
         )
 
         focus_values = [r.focus_value for r in self._results]
@@ -522,9 +530,9 @@ class ImagePanel(QtWidgets.QWidget):
         self._latest_result = result
 
         self.exposure_combo.blockSignals(True)
-        self.exposure_combo.insertItem(insert_at, self.exposure_label(result))
+        self.exposure_combo.insertItem(insert_at + self._chart_entries(), self.exposure_label(result))
         if tracking_latest:
-            self.exposure_combo.setCurrentIndex(insert_at)
+            self.exposure_combo.setCurrentIndex(insert_at + self._chart_entries())
         self.exposure_combo.blockSignals(False)
 
         if tracking_latest:
@@ -556,7 +564,9 @@ class ImagePanel(QtWidgets.QWidget):
             self._latest_result = result
 
         self.exposure_combo.blockSignals(True)
-        self.exposure_combo.setItemText(existing_index, self.exposure_label(result))
+        self.exposure_combo.setItemText(
+            existing_index + self._chart_entries(), self.exposure_label(result)
+        )
         self.exposure_combo.blockSignals(False)
 
         if was_current:
@@ -565,6 +575,8 @@ class ImagePanel(QtWidgets.QWidget):
     def show_result(self, result):
         """Display ``result``, resetting to a fit-to-view zoom."""
         self._current = result
+        self._showing_chart = False
+        self._update_key_indicator()
         self._zoom = 1.0
         self._render(reset_view=True)
         self.displayedResultChanged.emit(result)
@@ -596,20 +608,85 @@ class ImagePanel(QtWidgets.QWidget):
         self.displayedResultChanged.emit(result)
 
     def reset(self):
-        """Clear the panel: no exposures, nothing displayed."""
+        """
+        Clear the panel of exposures: none listed, and none displayed.  The
+        finding chart, if any, is kept (see :meth:`set_finding_chart`), and
+        stays displayed if it was.
+        """
         self._results = []
         self._latest_result = None
         self._current = None
-        self._data_shape = None
         self._pointing_offset = None
         self._star_boxes = None
         self.exposure_combo.blockSignals(True)
         self.exposure_combo.clear()
+        if self._chart is not None:
+            self.exposure_combo.addItem(self._chart.label)
         self.exposure_combo.blockSignals(False)
         self._hide_readout()
-        self.ax.clear()
-        self.canvas.draw_idle()
+        if self._showing_chart:
+            self._render(reset_view=False)
+        else:
+            self._data_shape = None
+            self.ax.clear()
+            self.canvas.draw_idle()
         self.displayedResultChanged.emit(None)
+
+    @property
+    def finding_chart(self):
+        """The finding chart (see :meth:`set_finding_chart`), or None."""
+        return self._chart
+
+    @property
+    def showing_finding_chart(self):
+        """Whether the finding chart is displayed."""
+        return self._showing_chart
+
+    def set_finding_chart(self, chart):
+        """
+        Add (or replace) the finding chart, the first entry in the exposure
+        drop-down (labeled with :attr:`~nickel_focus.finding_chart.FindingChart.label`),
+        and display it.  It stays until replaced, whatever else is cleared
+        (see :meth:`reset`).
+
+        Parameters
+        ----------
+        chart : :class:`~nickel_focus.finding_chart.FindingChart`
+            The chart.
+        """
+        self.exposure_combo.blockSignals(True)
+        if self._chart is None:
+            self.exposure_combo.insertItem(0, chart.label)
+        else:
+            self.exposure_combo.setItemText(0, chart.label)
+        self.exposure_combo.setCurrentIndex(0)
+        self.exposure_combo.blockSignals(False)
+        self._chart = chart
+        self.show_finding_chart()
+
+    def show_finding_chart(self):
+        """
+        Display the finding chart (North up, East left, with the CCD's field
+        boxed at its center), resetting to a fit-to-view zoom.  The keys that
+        act on stars ('m', 'a', 'd', 'p') are ignored while it's displayed,
+        since it isn't one of the exposures.
+        """
+        if self._chart is None:
+            return
+        self._current = None
+        self._showing_chart = True
+        self._update_key_indicator()
+        self._zoom = 1.0
+        self._render(reset_view=True)
+        self.displayedResultChanged.emit(None)
+
+    def _displaying(self):
+        """Whether anything (an exposure or the finding chart) is displayed."""
+        return self._current is not None or self._showing_chart
+
+    def _chart_entries(self):
+        """The number of finding-chart entries (0 or 1) before the exposures in the drop-down."""
+        return 0 if self._chart is None else 1
 
     def recenter(self):
         """Reset to a fit-to-view zoom (the 'r' key)."""
@@ -618,7 +695,7 @@ class ImagePanel(QtWidgets.QWidget):
     def set_zoom(self, zoom):
         """Set the display magnification (``1.0`` fits the whole frame)."""
         self._zoom = max(1.0, float(zoom))
-        if self._current is not None:
+        if self._displaying():
             self._update_scrollbar_ranges()
             self._apply_view_limits()
             self.canvas.draw_idle()
@@ -631,6 +708,10 @@ class ImagePanel(QtWidgets.QWidget):
         :attr:`~nickel_focus.gui.views.image_panel.ImagePanel.exposure_combo`
         ``currentIndexChanged`` signal: display the newly picked entry.
         """
+        if self._chart is not None and index == 0:
+            self.show_finding_chart()
+            return
+        index -= self._chart_entries()
         if 0 <= index < len(self._results):
             self._show_result_preserving_view(self._results[index])
 
@@ -641,7 +722,7 @@ class ImagePanel(QtWidgets.QWidget):
         ``currentTextChanged`` signal: re-render with the new stretch.
         """
         self._stretch_name = name
-        if self._current is not None:
+        if self._displaying():
             self._render(reset_view=False)
 
     def _on_scroll(self, _value):
@@ -655,7 +736,7 @@ class ImagePanel(QtWidgets.QWidget):
         "intentionally unused."
         """
         self._hide_readout()
-        if self._current is not None:
+        if self._displaying():
             self._apply_view_limits()
             self.canvas.draw_idle()
 
@@ -665,7 +746,7 @@ class ImagePanel(QtWidgets.QWidget):
         over the canvas): zoom in/out, anchored on the cursor (see
         :meth:`~nickel_focus.gui.views.image_panel.ImagePanel._zoom_at`).
         """
-        if event.inaxes != self.ax or self._current is None:
+        if event.inaxes != self.ax or not self._displaying():
             return
         if event.button == 'up':
             factor = 1.2
@@ -723,7 +804,10 @@ class ImagePanel(QtWidgets.QWidget):
             'm': self.sourceSelected, 'a': self.starAdded, 'd': self.starRemoved,
             'p': self.pointingStarSelected,
         }
-        if event.key not in signals or not self._selection_enabled or event.inaxes != self.ax:
+        if (
+            event.key not in signals or not self._selection_enabled or self._showing_chart
+            or event.inaxes != self.ax
+        ):
             return
         if event.xdata is None or event.ydata is None:
             return
@@ -737,13 +821,16 @@ class ImagePanel(QtWidgets.QWidget):
         has no raw data.  None if nothing is displayed or the point is off the
         image.
         """
-        if self._current is None or xdata is None or ydata is None:
+        if not self._displaying() or xdata is None or ydata is None:
             return None
         # imshow centers pixel (i, j) on the integer coordinates (i, j).
         col, row = round(xdata), round(ydata)
-        ny, nx = self._current.frame.shape
+        data = self._chart.data if self._showing_chart else self._current.frame
+        ny, nx = data.shape
         if not (0 <= col < nx and 0 <= row < ny):
             return None
+        if self._showing_chart:
+            return f'{sky_text(self._chart.sky(xdata, ydata))}: {data[row, col]:.7g}'
         if self._current.raw is None:
             return f'{col}, {row}'
         return f'{col}, {row}: {self._current.raw[row, col]:.7g}'
@@ -810,16 +897,32 @@ class ImagePanel(QtWidgets.QWidget):
         self.ax.set_xticks([])
         self.ax.set_yticks([])
 
-        if result is None:
+        if not self._displaying():
             self.canvas.draw_idle()
             return
 
-        data = result.frame
+        data = self._chart.data if self._showing_chart else result.frame
         normalize = self.STRETCHES[self._stretch_name](data)
         # Row 0 at the top (with the y-axis inverted in _apply_view_limits),
         # which puts North up and East to the left on the sky.
         self.ax.imshow(data, cmap='gray', origin='upper', norm=normalize)
 
+        if self._showing_chart:
+            self._draw_ccd_box()
+        else:
+            self._draw_result_overlays(result, data)
+
+        if reset_view:
+            self._data_shape = data.shape
+            self._update_scrollbar_ranges()
+        self._apply_view_limits()
+        self.canvas.draw_idle()
+
+    def _draw_result_overlays(self, result, data):
+        """
+        Draw an exposure's selected-star boxes and, if it applies to this
+        exposure, the pending pointing offset.
+        """
         stars = None if self._star_boxes is None else self._star_boxes.get(result.exposure)
         if stars is None:
             # Its own measured source; an exposure that couldn't be measured
@@ -832,11 +935,27 @@ class ImagePanel(QtWidgets.QWidget):
         if offset is not None and pointing.image_center(data.shape) == offset.center:
             self._draw_pointing_offset(offset)
 
-        if reset_view:
-            self._data_shape = data.shape
-            self._update_scrollbar_ranges()
-        self._apply_view_limits()
-        self.canvas.draw_idle()
+    def _draw_ccd_box(self):
+        """
+        Draw the CCD's field of view centered on the finding chart's target
+        (see :meth:`~nickel_focus.finding_chart.FindingChart.ccd_box`), with a
+        small cross at the target.
+        """
+        x, y, size = self._chart.ccd_box()
+        color = self.CCD_BOX_COLOR
+        self.ax.add_patch(patches.Rectangle(
+            (x - size / 2, y - size / 2), size, size, linewidth=1.5, edgecolor=color,
+            facecolor='none'
+        ))
+        self.ax.plot(
+            [x], [y], marker='+', markersize=14, markeredgecolor=color, markeredgewidth=1.5,
+            linestyle='none'
+        )
+        # Above the box's top-left corner: y increases downward on screen.
+        self.ax.annotate(
+            'CCD field', (x - size / 2, y - size / 2), xytext=(0, 3),
+            textcoords='offset points', color=color, fontsize=10, ha='left', va='bottom'
+        )
 
     def _draw_star_box(self, centroid, fwhm, is_outlier):
         """

@@ -266,8 +266,10 @@ def test_each_tab_has_the_requested_buttons(qapp):
         return sorted(b.text() for b in tab.findChildren(QtWidgets.QPushButton))
 
     assert button_texts(panel.slew_tab) == sorted([
-        'Browse…', 'Move to Target', 'Offset by —', 'Object', 'Pointing *', 'Focusing *',
-    ]), 'the Slew tab should have its file-browse, move, offset, and three find-nearest buttons'
+        'Browse…', 'Move to Target', 'Get Finding Chart', 'Offset by —', 'Object', 'Pointing *',
+        'Focusing *',
+    ]), ('the Slew tab should have its file-browse, move, finding-chart, offset, and three '
+         'find-nearest buttons')
     assert button_texts(panel.single_tab) == [
         'Acquire', 'Clear', 'Mark centered', 'Use current focus'
     ], 'the Single tab should have Acquire, Clear, Mark centered, and Use current focus'
@@ -938,15 +940,58 @@ def test_use_current_focus_button_is_disabled_while_running(qapp):
 
 # -- Pointing offset ------------------------------------------------------------
 
-def test_offset_button_is_below_move_to_target(qapp):
+def test_chart_and_offset_buttons_are_below_move_to_target(qapp):
     panel = FocusControlPanel()
     layout = panel.slew_move_button.parentWidget().layout()
     rows = [layout.itemAt(i).layout() for i in range(layout.count())]
     move_row = next(i for i, row in enumerate(rows)
                     if row is not None and row.indexOf(panel.slew_move_button) >= 0)
 
-    assert rows[move_row + 1].indexOf(panel.slew_offset_button) >= 0, \
-        'the offset button should be in the row directly below Move to Target'
+    assert rows[move_row + 1].indexOf(panel.slew_chart_button) >= 0, \
+        '"Get Finding Chart" should be in the row directly below Move to Target'
+    assert rows[move_row + 2].indexOf(panel.slew_offset_button) >= 0, \
+        'the offset button should be in the row below "Get Finding Chart"'
+
+
+def test_the_current_coordinates_heading_is_gone(qapp):
+    panel = FocusControlPanel()
+    texts = [label.text() for label in panel.slew_tab.findChildren(QtWidgets.QLabel)]
+
+    assert 'Current coordinates' not in texts, 'the Slew tab should have no "Current coordinates" heading'
+    assert 'Target' in texts, 'the "Target" heading should stay'
+    assert panel.slew_current_ra_label.isVisibleTo(panel.slew_tab), \
+        "the telescope's current RA/Dec should still be shown"
+
+
+def test_get_finding_chart_requests_the_accepted_target(qapp):
+    panel = FocusControlPanel()
+    requests, messages = [], []
+    panel.findingChartRequested.connect(lambda ra, dec: requests.append((ra, dec)))
+    panel.inputNotAccepted.connect(messages.append)
+    panel.show_nearest_target('22:29:10.10', '+26:45:47.8', 'Pointing22')
+
+    panel.slew_chart_button.click()
+    type_text(panel.slew_target_dec_edit, '+30:00:00')
+    panel.slew_chart_button.click()
+
+    assert requests == [('22:29:10.10', '+26:45:47.8')], \
+        'the chart should be requested for the accepted target, and refused with a pending edit'
+    assert len(messages) == 1 and messages[0].startswith('"Dec" has an edit'), \
+        'the refusal should name the box'
+
+
+def test_finding_chart_progress_and_running(qapp):
+    panel = FocusControlPanel()
+
+    panel.set_finding_chart_progress(True)
+    assert panel.slew_chart_button.text() == 'Getting finding chart ...', \
+        'the button should say a chart is being retrieved'
+    panel.set_finding_chart_progress(False)
+    assert panel.slew_chart_button.text() == 'Get Finding Chart', 'the label should be restored'
+    panel.set_running(True)
+    assert not panel.slew_chart_button.isEnabled(), 'the button should be disabled while running'
+    panel.set_running(False)
+    assert panel.slew_chart_button.isEnabled(), 'the button should be enabled once nothing runs'
 
 
 def test_mark_centered_is_below_single_acquire(qapp):

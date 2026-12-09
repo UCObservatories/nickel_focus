@@ -46,6 +46,7 @@ test = [
 ]
 gui = [
     "PySide6>6.10",
+    "astroquery>=0.4.7",
 ]
 gui_test = [
     "pytest-qt",

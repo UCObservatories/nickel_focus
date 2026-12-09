@@ -21,6 +21,18 @@ one is more likely the wrong star than a pointing error.  Unverified: to be
 confirmed at the telescope.
 """
 
+MAX_MARK_OFFSET = 900.
+"""
+The largest total relative offset marking the target centered accepts, in
+arcseconds (15 arcmin; see
+:meth:`~nickel_focus.slew.NickelTelescopePointing.mark_centered`).  Larger
+than :data:`MAX_POINTING_OFFSET`, because the total also includes any coarse
+offset made from POCO to bring a star that was outside the field into it
+(e.g. 247 arcsec E and 263 arcsec N, 360 arcsec in all, on 2026-12-07);
+small enough to refuse the drift poco records over a long spell with
+tracking off.
+"""
+
 SNAP_RADIUS = 10.
 """
 How far, in (binned) pixels, a detected star may be from the cursor to be

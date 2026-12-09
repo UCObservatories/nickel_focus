@@ -22,6 +22,8 @@ from nickel_focus.services import NickelPoco, NSciCam, ktl_available
 from nickel_focus.services.nscicam import ExposureConfig
 from nickel_focus.gui.ktl_bridge import KTLBridge
 from nickel_focus.gui.log_handler import QtLogHandler
+from nickel_focus.finding_chart import CCD_FIELD, FINDING_CHART_SIZE
+from nickel_focus.gui.model.finding_chart_worker import FindingChartWorker
 from nickel_focus.gui.model.focus_worker import FocusWorker
 from nickel_focus.gui.model.mark_centered_worker import MarkCenteredWorker
 from nickel_focus.gui.model.pointing_offset_worker import PointingOffsetWorker
@@ -180,6 +182,7 @@ class Controller(QtCore.QObject):
         self.slew_worker = None     # the SlewWorker currently running, or None
         self.offset_worker = None   # the PointingOffsetWorker currently running, or None
         self.mark_worker = None     # the MarkCenteredWorker currently running, or None
+        self.chart_worker = None    # the FindingChartWorker currently running, or None
         # Whether a pointing offset has been applied since the last slew,
         # mark, or return of the relative offset totals to zero (see
         # _update_mark_centered).
@@ -240,6 +243,7 @@ class Controller(QtCore.QObject):
         window.control_panel.stopRequested.connect(self.stop)
         window.control_panel.takeSingleExposureRequested.connect(self.take_single_exposure)
         window.control_panel.moveToTargetRequested.connect(self.move_to_target)
+        window.control_panel.findingChartRequested.connect(self.get_finding_chart)
         window.control_panel.findNearestObjectRequested.connect(self.find_nearest_object)
         window.control_panel.findNearestPointingRequested.connect(self.find_nearest_pointing)
         window.control_panel.findNearestFocusRequested.connect(self.find_nearest_focus)
@@ -583,6 +587,69 @@ class Controller(QtCore.QObject):
         self.slew_worker.finished.connect(self._on_slew_worker_finished)
         self._set_running(True)
         self.slew_worker.start()
+
+    def get_finding_chart(self, ra_text, dec_text):
+        """
+        Retrieve a finding chart centered on the Slew tab's target -- its
+        "Get Finding Chart" button -- on a background thread
+        (:class:`~nickel_focus.gui.model.finding_chart_worker.FindingChartWorker`,
+        since the download takes a few seconds), and show it in the image
+        panel (see
+        :meth:`~nickel_focus.gui.views.image_panel.ImagePanel.set_finding_chart`).
+        The target's name, if any, labels it.  Like every other action, it
+        doesn't start while anything else runs, and nothing else starts until
+        it's done.
+
+        Parameters
+        ----------
+        ra_text, dec_text : :obj:`str`
+            The target's RA and Dec, as accepted on the Slew tab.
+        """
+        if self._busy():
+            return
+        if ra_text.strip() == '' or dec_text.strip() == '':
+            self._fail('Could not get the finding chart: enter the target RA and Dec first.')
+            return
+        try:
+            target = SkyCoord(ra=ra_text, dec=dec_text, unit=('hourangle', 'deg'))
+        except ValueError as e:
+            self._fail(f'Could not parse target coordinates: {e}', e)
+            return
+        name = self.window.control_panel.get_target_name()
+        log.info(f'Getting a finding chart for {name or "the target"} ({ra_text}, {dec_text}) '
+                 'from SkyView ...')
+        self.chart_worker = FindingChartWorker(target, name=name)
+        self.chart_worker.chartFinished.connect(self._on_chart_finished)
+        self.chart_worker.chartFailed.connect(self._fail)
+        self.chart_worker.finished.connect(self._on_chart_worker_finished)
+        self._set_running(True)
+        self.window.control_panel.set_finding_chart_progress(True)
+        self.chart_worker.start()
+
+    def _on_chart_finished(self, chart):
+        """
+        Handle
+        :attr:`~nickel_focus.gui.model.finding_chart_worker.FindingChartWorker.chartFinished`:
+        show the chart and say what it shows.
+        """
+        self.window.image_panel.set_finding_chart(chart)
+        log.info(
+            f'{chart.label} ({chart.survey}, {FINDING_CHART_SIZE.to_value("arcmin"):.0f}′ '
+            f'across, North up and East left); the box marks the CCD field '
+            f'({CCD_FIELD.to_value("arcmin"):.1f}′) centered on the target.'
+        )
+
+    def _on_chart_worker_finished(self):
+        """
+        Handle the chart worker's ``finished`` signal: release the worker,
+        restore its button's label, and restore hardware exclusivity.  See
+        :meth:`~nickel_focus.gui.controller.Controller._on_focus_worker_finished`.
+        """
+        if self.chart_worker is not None:
+            self.chart_worker.wait()
+        self.chart_worker = None
+        self.window.control_panel.set_finding_chart_progress(False)
+        self._set_running(False)
 
     def apply_pointing_offset(self):
         """
@@ -1265,10 +1332,11 @@ class Controller(QtCore.QObject):
         self._set_running(False)
 
     def _busy(self):
-        """Whether a sequence, exposure, slew, offset, or mark is running."""
+        """Whether a sequence, exposure, slew, offset, mark, or finding chart is running."""
         return (
             self.focus_worker is not None or self.slew_worker is not None
             or self.offset_worker is not None or self.mark_worker is not None
+            or self.chart_worker is not None
         )
 
     def _on_slew_finished(self):

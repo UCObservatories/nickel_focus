@@ -349,8 +349,21 @@ def test_mark_centered_refuses_with_no_offset(fake_telescope):
     assert fake_telescope.on_target_marks == 0, 'nothing should be marked'
 
 
+def test_mark_centered_accepts_a_coarse_offset_from_poco(fake_telescope):
+    # 2026-12-07: a star outside the field took 360" in all to center.
+    fake_telescope.add_relative_offset(-246.67, 262.74)
+    telescope = slew.NickelTelescopePointing(NickelPoco())
+
+    telescope.mark_centered()
+
+    assert fake_telescope.on_target_marks == 1, \
+        'an offset beyond a single pointing offset, but within 15 arcmin, should be marked'
+    assert pointing.MAX_MARK_OFFSET == 900. > pointing.MAX_POINTING_OFFSET, \
+        'the mark should allow 15 arcmin, more than a single pointing offset'
+
+
 def test_mark_centered_refuses_a_large_offset(fake_telescope):
-    fake_telescope.add_relative_offset(pointing.MAX_POINTING_OFFSET, 10.)
+    fake_telescope.add_relative_offset(pointing.MAX_MARK_OFFSET, 10.)
     telescope = slew.NickelTelescopePointing(NickelPoco())
 
     with pytest.raises(ValueError, match='Re-acquire the target'):

@@ -103,10 +103,11 @@ telescope is done slewing.  Click the "Use current focus" button to set the
 focus (or enter a different value) and click the "Acquire" button to take the
 image.</li>
 
-<li>When the image is displayed, mark the targeted source by typing <b>'p'</b> with
-your mouse over the star.  This will mark the source in cyan and calculate the
-telescope offsets needed to center it in the field. <i>See the discussion below
-if you don't see the pointing star in the field!</i></li>
+<li>When the image is displayed, mark the targeted source by typing <b>'p'</b>
+with your mouse over the star.  This will mark the source in cyan and calculate
+the telescope offsets needed to center it in the field. See the advice <b><a
+href="#pointing">below</a></b> if you don't see the pointing star in the
+field!</li>
 
 <li>Return to the <b>Slew Tab</b> and click "Offset by ..." to apply the offsets.</li>
 
@@ -141,7 +142,7 @@ curve, and the fit is updated.</li>
 <li>You're done!  If you want to close the GUI, click the "Quit" button in the
 upper left.</li> </ol>
 
-<p> You can return to the focus GUI throughout the night to update the pointing
+<p> You can return to the Focus GUI throughout the night to update the pointing
 and/or focus, as needed.  You can either keep it open all night, or open and
 close the GUI each time you use it.  </p>
 
@@ -176,11 +177,24 @@ for more tips!</li>
 <b>POCO</b> to enable movement and tracking.  The <b>Log Tab</b> reports the
 progress of any move or why a move could not be completed.</p>
 
-<p>The left side of the <b>Slew Tab</b> shows the telescope's <b>Current
-coordinates</b>; these update as the telescope reports them.  To acquire a target with
-known coordinates, enter a sexagesimal RA and Dec under <b>Target</b> (e.g.,
-05:30:00 and +20:15:00), and optionally its <b>Name</b>, and press <b>Move to
-Target</b>.</p>
+<p>The top line of the <b>Slew Tab</b> shows the telescope's current
+coordinates (<b>RA</b> and <b>Dec</b>); these update as the telescope reports
+them.  To acquire a target with known coordinates, enter a sexagesimal RA and Dec
+under <b>Target</b> (e.g., 05:30:00 and +20:15:00), and optionally its
+<b>Name</b>, and press <b>Move to Target</b>.</p>
+
+<p> <b>Get Finding Chart</b> downloads an 18x18 arcmin image of the sky centered
+on the <b>Target</b> coordinates, from the Digital Sky Survey, and shows it in
+the image panel.  It is the first entry in the <b>Exposure</b> drop-down,
+labeled with the target's <b>Name</b> (e.g., <b>Finding chart: Pointing00</b>).
+Like the exposures, it is shown North up and East to the left, and a green box
+at its center marks the CCD's field of view (5.7 arcmin across) when the
+telescope points exactly at the target.  Comparing an exposure with the chart
+helps identify the target when the pointing is off.  While the mouse is over the
+chart, the small box beside the pointer gives the RA and Dec.  The chart stays
+in the drop-down until you get another one, even when the images are cleared.
+Getting it takes a few seconds and needs an internet connection; if it fails,
+the <b>Log Tab</b> says why.</p>
 
 <p> The right side allows you to quickly find a target near the telescope's
 current position.  Typically, you will use the <b>Pointing *</b> or
@@ -199,12 +213,27 @@ src="../images/focusGUI_slew.png" width="600" alt="Slew tab"></a><figcaption>Fig
 <a name="pointing"></a>
 <h3>Correcting the pointing</h3>
 
-<p> When you first acquire a pointing star, it may not be in the field of view.  MORE HERE.</p>
+<p> When you first acquire an image of the pointing star, it may not be in the
+field of view.  If this happens, you have a few options (starting with the least
+drastic):</p>
 
-<p> If the star you acquired isn't at the center of the image, you can offset
-the telescope to center it:</p>
-<ol>
-<li>Take an exposure with the <b>Single Tab</b>.</li>
+<ul> <li>Use the <b>Get Finding Chart</b> button in the <b>Slew Tab</b> of the
+Focus GUI (see above) and determine the coarse telescope offset needed to get
+the star in the field of view.  Use POCO to offset the telescope.</li>
+
+<li>Click the "Object Not Found…" button in POCO, which will provide a list of
+things to check.</li>
+
+<li>Close the Focus GUI, use POCO to home the telescope, and restart the
+workflow above.</li>
+
+</ul>
+
+<p> Once you acquire an image that includes the pointing star, you can perform a
+fine adjustment of the pointing as follows:</p>
+
+<ol> <li>(If you haven't already) Take an exposure with the <b>Single Tab</b> with
+the telescope at its current position.</li>
 
 <li>Hover the mouse over the star that should be at the center of the image and
 press <b>'p'</b>.  (While the frame around the image is light blue, the mouse
@@ -500,6 +529,28 @@ to undo."</td>
 yet.</td>
 <td>Press <b>Enter</b> in the light-red box to accept the value (or <b>Esc</b> to
 go back to the previous one), then click the button again.</td></tr>
+<tr><td>"No pointing offset: the offset (..., ...″ in all) is larger than the
+300″ limit; is this the right star?"</td>
+<td>The star marked with <b>'p'</b> is more than 5 arcminutes from the center of
+the image.  An offset from the Focus GUI is limited to 5 arcminutes, since a
+larger one more likely means the wrong star was marked than a pointing
+error.</td>
+<td>Check the star against the finding chart (<b>Get Finding Chart</b> on the
+<b>Slew Tab</b>).  If it is the right star, offset the telescope by most of the
+distance using <b>POCO</b>, take another image, and finish with <b>'p'</b> and
+<b>Offset by …</b>.</td></tr>
+<tr><td>"Could not mark the target centered: The relative offset applied, ..., is
+more than 900" (e.g. drift from a spell with tracking off); ...  Re-acquire the
+target to clear it."</td>
+<td>"Mark centered" adds <i>all</i> the offsets applied since the target was
+acquired (from the Focus GUI and from <b>POCO</b>) to the telescope's pointing,
+and it refuses a total of more than 15 arcminutes.  A total that large usually
+isn't a pointing correction: e.g., poco keeps counting the sky's motion as an
+offset while tracking is off.</td>
+<td>Acquire the target again with <b>Move to Target</b> (which clears the
+offsets), then correct the pointing again.  If the pointing really is off by
+more than 15 arcminutes, use <b>POCO</b> to correct it, or contact a Support
+Astronomer.</td></tr>
 <tr><td>"Stopped early -- not enough points for a focus fit"</td>
 <td>Fewer than three exposures were measured, e.g., after
 <b>Interrupt</b>.</td>

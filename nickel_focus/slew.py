@@ -12,7 +12,7 @@ import numpy as np
 
 from nickel_focus import log
 from nickel_focus import starlist
-from nickel_focus.pointing import MAX_POINTING_OFFSET, offset_text
+from nickel_focus.pointing import MAX_MARK_OFFSET, MAX_POINTING_OFFSET, offset_text
 from nickel_focus.services.base import require
 
 # Timing for NickelTelescopePointing.slew_to and apply_offset.  Each is a few
@@ -322,9 +322,10 @@ class NickelTelescopePointing:
         Whatever relative offset is applied is folded in -- this program's
         offsets, the observer GUI's, or the drift poco records while tracking
         is off -- so it is refused if there is none, or if it is larger than
-        :data:`~nickel_focus.pointing.MAX_POINTING_OFFSET`, which usually
-        means something other than a pointing correction (re-acquire the
-        target to clear it).
+        :data:`~nickel_focus.pointing.MAX_MARK_OFFSET` (15 arcmin, enough for
+        a coarse offset from POCO plus the fine ones), which usually means
+        something other than a pointing correction (re-acquire the target to
+        clear it).
 
         The steps:
 
@@ -343,7 +344,7 @@ class NickelTelescopePointing:
             Raised if telescope movement is disabled, tracking is disabled,
             the telescope is moving, no relative offset is applied, or the
             one applied is larger than
-            :data:`~nickel_focus.pointing.MAX_POINTING_OFFSET`, or the mark
+            :data:`~nickel_focus.pointing.MAX_MARK_OFFSET`, or the mark
             doesn't clear it.
         ~nickel_focus.services.base.KTLTimeoutError
             Raised if the telescope service doesn't reply.
@@ -353,10 +354,10 @@ class NickelTelescopePointing:
         size = np.hypot(*applied)
         if size <= OFFSET_ZERO:
             raise ValueError('No relative offset is applied, so there is nothing to mark.')
-        if size > MAX_POINTING_OFFSET:
+        if size > MAX_MARK_OFFSET:
             raise ValueError(
                 f'The relative offset applied, {offset_text(*applied)}, is more than '
-                f'{MAX_POINTING_OFFSET:.0f}" (e.g. drift from a spell with tracking off); marking '
+                f'{MAX_MARK_OFFSET:.0f}" (e.g. drift from a spell with tracking off); marking '
                 'the target centered would add it to the pointing zero point.  Re-acquire the '
                 'target to clear it.'
             )
