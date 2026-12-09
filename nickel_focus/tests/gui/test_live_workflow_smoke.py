@@ -4,15 +4,16 @@ End-to-end fake-hardware smoke test for the full live-mode feature set.
 Unlike `test_controller.py`, which tests each live-mode action in
 isolation, this drives one `Controller` through the full feature set
 against `fake_hardware`, in the order an observer would actually use it:
-take a standalone exposure to confirm the field and mark a star on it
-(the 'm' key), start a real sequence that measures that marked star,
-move to its best focus via the Single tab's auto-populated default, mark
-a *different* source (now that a sequence is loaded, this should
-reanalyze the loaded sequence instead of a standalone exposure), take
-one more standalone exposure, and finally discard it by starting a fresh
-Automated sequence. If any of these actions don't compose correctly with
-each other -- as opposed to each working fine alone -- this is what
-would catch it.
+take a single exposure to confirm the field (it starts a dataset of its
+own) and mark a star on it (the 'm' key), start a real sequence that
+measures that marked star (clearing the single exposure), move to its best
+focus via the Single tab's auto-populated default (the exposure joins the
+sequence), mark a *different* source (reanalyzing every exposure, the
+single one included), take one more single exposure at a focus value
+typed in, which a refit mustn't overwrite, and finally clear it all by
+starting a fresh Automated sequence. If any of these actions don't compose
+correctly with each other -- as opposed to each working fine alone -- this
+is what would catch it.
 """
 import pytest
 
@@ -38,31 +39,29 @@ def test_full_live_workflow(qapp, fake_hardware):
     controller = Controller(window)
     panel = window.control_panel
 
-    # 1. Confirm the field with a standalone exposure from the Single
-    #    tab -- no sequence is loaded yet.
+    # 1. Confirm the field with a single exposure from the Single tab --
+    #    with nothing loaded, it starts a dataset of its own.
     panel.tabs.setCurrentWidget(panel.single_tab)
     panel.single_focus_spin.setValue(340)
     panel.single_acquire_button.click()
     _wait_for_focus_worker(controller)
 
-    assert controller.focus_sequence is None, 'no sequence should be loaded yet'
-    assert controller._standalone_focus_sequence is not None, \
-        'the standalone exposure should be held for possible reanalysis'
-    assert len(window.image_panel._results) == 1, 'the standalone exposure should be displayed'
-    assert len(window.curve_panel._results) == 0, 'not sequence data'
+    assert isinstance(controller.focus_sequence, focus.ManualFocusSequence), \
+        'the single exposure should start a dataset of its own'
+    assert len(window.image_panel._results) == 1, 'the single exposure should be displayed'
+    assert len(window.curve_panel._results) == 1, 'the single exposure should be plotted'
 
-    # 2. Mark a star on it (as if by the 'm' key) -- with no sequence
-    #    loaded, this should reanalyze that one standalone exposure in
-    #    place.
+    # 2. Mark a star on it (as if by the 'm' key): this reanalyzes the
+    #    dataset, the single exposure, in place.
     controller._on_source_selected(50., 50.)
     _wait_for_focus_worker(controller)
 
     assert controller.method == (50., 50.), 'selecting a source should update the active method'
     assert len(window.image_panel._results) == 1, 'reanalysis should update in place, not duplicate'
-    assert len(window.curve_panel._results) == 0, 'still not sequence data'
+    assert len(window.curve_panel._results) == 1, 'the reanalyzed point should stay plotted'
 
     # 3. Start a Grid sequence -- using the just-marked source as the
-    #    active method -- which discards the standalone exposure state.
+    #    active method -- which clears the single exposure.
     panel.tabs.setCurrentWidget(panel.grid_tab)
     panel.grid_start_spin.setValue(340)
     panel.grid_step_spin.setValue(5)
@@ -71,19 +70,17 @@ def test_full_live_workflow(qapp, fake_hardware):
     panel.grid_acquire_button.click()
     _wait_for_focus_worker(controller)
 
-    assert controller._standalone_focus_sequence is None, \
-        'starting a new sequence should discard standalone single-exposure state'
     assert isinstance(controller.focus_sequence, focus.GridFocusSequence), \
         'setup: a Grid sequence should be loaded'
     assert controller.focus_sequence.method == (50., 50.), \
         'the sequence should have measured the marked source, not "brightest"'
-    assert len(window.image_panel._results) == 5, 'one image per exposure'
+    assert len(window.image_panel._results) == 5, \
+        'one image per exposure, with the earlier single exposure cleared'
     assert len(window.curve_panel._results) == 5, 'one curve point per exposure'
 
     # 4. Move to best focus: the Single tab's focus value should now
     #    default to the fitted best focus. Acquiring it as-is is "move to
-    #    best focus" -- a confirmation exposure is taken and displayed,
-    #    but the sequence/curve data are untouched.
+    #    best focus"; the exposure joins the sequence's data.
     panel.tabs.setCurrentWidget(panel.single_tab)
     best_focus = panel.single_focus_spin.value()
     assert best_focus == pytest.approx(fake_hardware['best_focus'], abs=5.), \
@@ -93,32 +90,34 @@ def test_full_live_workflow(qapp, fake_hardware):
 
     assert fake_hardware['sim'].focus == best_focus, \
         'the simulated focus should have been commanded to the (rounded) fitted best focus'
-    assert len(window.image_panel._results) == 6, 'the confirmation exposure should be displayed'
-    assert len(window.curve_panel._results) == 5, 'a confirmation exposure is not sequence data'
+    assert isinstance(controller.focus_sequence, focus.GridFocusSequence), \
+        'the single exposure should join the Grid sequence, not replace it'
+    assert len(window.image_panel._results) == 6, 'the exposure should be displayed'
+    assert len(window.curve_panel._results) == 6, 'the exposure should be plotted with the rest'
     assert f'{best_focus:.0f}' in panel.log_widget.toPlainText(), \
         'the result should be logged, and so shown on the Log tab'
 
-    # 5. Mark a different source. A sequence is loaded now,
-    #    so this reanalyzes *it*, not the by-then-secondary standalone
-    #    exposure from step 4 (whichever is "loaded" takes priority --
-    #    see `Controller.reanalyze`).
+    # 5. Mark a different source: every exposure is remeasured, the
+    #    single one included.
     controller._on_source_selected(55., 55.)
     _wait_for_focus_worker(controller)
 
     assert controller.method == (55., 55.), 'selecting a source should update the active method'
-    assert len(controller.focus_sequence.exposures) == 5, \
+    assert len(controller.focus_sequence.exposures) == 6, \
         "reanalysis updates in place, doesn't add"
-    assert len(window.curve_panel._results) == 5, 'the loaded sequence was reanalyzed, not added to'
+    assert len(window.curve_panel._results) == 6, 'every exposure should have been remeasured'
     assert len(window.image_panel._results) == 6, 'no duplicates from reanalysis'
 
-    # 6. Take one more standalone exposure, then discard it by starting a
-    #    fresh Automated sequence -- confirming the earlier sequence's
-    #    data is fully replaced and standalone state is cleared.
+    # 6. Take one more single exposure at a focus value typed in: it joins
+    #    the data and is refit, but the typed value is kept.  Then start a
+    #    fresh Automated sequence, which clears it all.
     panel.single_focus_spin.setValue(370)
     panel.single_acquire_button.click()
     _wait_for_focus_worker(controller)
-    assert controller._standalone_focus_sequence is not None, \
-        'setup: a standalone exposure should exist'
+    assert len(controller.focus_sequence.exposures) == 7, \
+        'setup: the single exposure should have joined the data'
+    assert panel.single_focus_spin.value() == 370, \
+        'a refit after a single exposure should not overwrite the focus value'
 
     panel.tabs.setCurrentWidget(panel.auto_tab)
     panel.auto_start_spin.setValue(340)
@@ -127,9 +126,9 @@ def test_full_live_workflow(qapp, fake_hardware):
     panel.auto_acquire_button.click()
     _wait_for_focus_worker(controller)
 
-    assert controller._standalone_focus_sequence is None, \
-        'starting a new sequence should discard standalone single-exposure state'
     assert isinstance(controller.focus_sequence, focus.AutomatedFocusSequence), \
         'the new sequence should have replaced the old Grid sequence'
+    assert len(window.image_panel._results) == len(controller.focus_sequence.exposures), \
+        'only the new sequence\'s exposures should remain'
     assert panel.single_focus_spin.value() == pytest.approx(fake_hardware['best_focus'], abs=5), \
         'the adaptive search should converge near the known best focus'

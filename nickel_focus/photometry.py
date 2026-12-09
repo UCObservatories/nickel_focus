@@ -1,7 +1,6 @@
 from astropy.io import fits
 from astropy import table
 from astropy.stats import SigmaClip, sigma_clipped_stats
-from IPython import embed
 import numpy as np
 from photutils import segmentation
 from scipy.ndimage import binary_dilation

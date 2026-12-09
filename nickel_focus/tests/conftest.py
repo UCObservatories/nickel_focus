@@ -24,6 +24,7 @@ matplotlib.use('Agg')
 import numpy as np
 import pytest
 from astropy.io import fits
+from astropy.wcs import WCS
 
 from nickel_focus import log
 from nickel_focus.services import base as services_base
@@ -203,6 +204,27 @@ def focus_sweep(tmp_path):
 # small pointing drifts.
 THREE_STARS = [(30., 30., 20000.), (70., 40., 8000.), (50., 75., 5000.)]
 THREE_STAR_SHIFTS = [(0., 0.), (1., -1.), (-1., 0.5), (0.5, 1.), (-0.5, -0.5)]
+
+
+def survey_hdu(target, pixels=600, scale_arcsec=1.8):
+    """
+    A synthetic survey image, as SkyView returns one: ``pixels`` square,
+    centered on ``target`` (a SkyCoord), North up and East left (RA
+    decreasing with column, Dec increasing with row, the first row the
+    southernmost), with ``scale_arcsec`` pixels, and its coordinates in FK5
+    (J2000), as SkyView's are.  Its values increase with
+    row (``data[row, col] == row``), so a test can tell which way up it is.
+    """
+    wcs = WCS(naxis=2)
+    wcs.wcs.ctype = ['RA---TAN', 'DEC--TAN']
+    fk5 = target.transform_to('fk5')
+    wcs.wcs.crval = [fk5.ra.deg, fk5.dec.deg]
+    wcs.wcs.radesys = 'FK5'
+    wcs.wcs.equinox = 2000.
+    wcs.wcs.crpix = [(pixels + 1) / 2, (pixels + 1) / 2]
+    wcs.wcs.cdelt = [-scale_arcsec / 3600, scale_arcsec / 3600]
+    data = np.tile(np.arange(pixels, dtype=float)[:, None], (1, pixels))
+    return fits.PrimaryHDU(data=data, header=wcs.to_header())
 
 
 def three_star_frame(focus_value, shift=(0., 0.), missing=()):

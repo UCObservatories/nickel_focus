@@ -1,4 +1,6 @@
 """Tests for :mod:`nickel_focus.selection`: choosing the stars on the focus curve."""
+import dataclasses
+
 import numpy as np
 import pytest
 
@@ -142,7 +144,6 @@ def test_stars_in_and_mean_fwhm(three_star_results):
 
 
 def test_unmeasured_exposure_has_no_points(three_star_results):
-    import dataclasses
     results = list(three_star_results)
     results[1] = dataclasses.replace(
         results[1], fwhm=None, centroid=None, sources=None, source_index=None
@@ -195,7 +196,6 @@ def test_plot_limits_follow_the_best_fit(three_star_results):
 
 
 def test_plot_limits_never_go_below_zero(three_star_results):
-    import dataclasses
     # A steep curve with a small minimum: 30% of its range below the minimum
     # would be negative.
     results = [

@@ -4,8 +4,8 @@ The :class:`PySide6.QtCore.QThread` engine that drives a
 GUI thread.
 
 See :mod:`~nickel_focus.gui.model.slew_worker`: applying an offset waits for
-the guider move to finish and for the telescope to report being on target,
-which would freeze the interface if run on the GUI's event-loop thread.
+the telescope's move to finish (5--8 s), which would freeze the interface if
+run on the GUI's event-loop thread.
 """
 from nickel_focus.gui.qt import QtCore
 

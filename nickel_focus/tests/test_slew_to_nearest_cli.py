@@ -74,6 +74,8 @@ def test_cli_slews_to_the_nearest_target(fake_telescope, tmp_path):
     assert commanded_dec == pytest.approx(expected_dec.deg, abs=1e-10), (
         'the telescope should be commanded to the Dec that find_nearest_target selected'
     )
+    assert fake_telescope.keyword('nickelpoco', 'POCOBJNA').value == 'StarA', \
+        "the nearest target's name should become poco's object name"
 
 
 def test_cli_search_string_selects_matching_target(fake_telescope, tmp_path, caplog):
@@ -107,8 +109,7 @@ def test_cli_raises_when_search_string_matches_nothing(fake_telescope, tmp_path)
 @pytest.mark.parametrize('flag,message', [
     ('movement_allowed', 'Telescope movement is disabled!'),
     ('tracking_on', 'Tracking is disabled!'),
-    ('ready', 'Telescope is not ready to move to a new target!'),
-    ('reaches_target', 'Telescope failed to make it to target within 5 min.'),
+    ('reaches_target', 'failed to reach the target'),
 ])
 def test_cli_propagates_telescope_failures(fake_telescope, tmp_path, flag, message):
     path = _write_starlist(tmp_path, ['StarA 01:00:00 +10:00:00 2000.0'])

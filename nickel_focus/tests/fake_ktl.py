@@ -18,8 +18,8 @@ e.g., that every read had a timeout or that a read-only service never
 wrote.  :class:`Simulator` defines the keywords of the
 ``nickelpoco`` and ``nscicam`` services and makes writes behave like the
 hardware: commanding the focus moves the secondary and re-locks it, commanding
-a slew moves the telescope, a guider offset finishes (``POCGDFIN``) and
-``POCGDOT`` puts the telescope on target, and starting an exposure steps ``EXPSTATE`` through
+a slew moves the telescope, relative moves offset it and ``POCGDOT`` puts
+it on target, and starting an exposure steps ``EXPSTATE`` through
 an exposure and writes a synthesized frame.
 
 This validates the *software logic* built on the keyword protocol -- it cannot
@@ -34,6 +34,7 @@ import weakref
 
 from astropy.coordinates import Angle
 from astropy.io import fits
+import numpy as np
 
 
 class TimeoutException(Exception):
@@ -110,6 +111,12 @@ class FakeKeyword:
         For each write, whether it was binary (``binary=True``).
     monitored : :obj:`bool`
         Whether ``monitor()`` has been called.
+    supports_reads, supports_writes, supports_broadcasts : :obj:`bool`
+        What the keyword supports.  As in :mod:`ktl`, ``read`` and ``write``
+        raise :class:`NotImplementedError` for an unsupported operation, and
+        so does ``monitor`` for a keyword that neither broadcasts nor can be
+        read.  A write-only keyword (``supports_reads=False``) still
+        broadcasts, and can still be monitored.
 
     Like :mod:`ktl`'s, callbacks are held only weakly, are called (with a
     frozen copy of the keyword) after every broadcast and every completed
@@ -130,6 +137,9 @@ class FakeKeyword:
         self.writes = []
         self.binary_writes = []
         self.monitored = False
+        self.supports_reads = True
+        self.supports_writes = True
+        self.supports_broadcasts = True
         self._callbacks = []
         self.callback_errors = []
 
@@ -158,6 +168,10 @@ class FakeKeyword:
 
     def read(self, binary=False, both=False, wait=True, timeout=None):
         with self._ktl.lock:
+            if not self.supports_reads:
+                raise NotImplementedError(
+                    f"Keyword '{self.service}.{self.name}' does not support reads"
+                )
             self.reads.append(timeout)
             if not self.responsive:
                 if timeout is None:
@@ -171,6 +185,10 @@ class FakeKeyword:
 
     def write(self, value, wait=True, binary=False, timeout=None):
         with self._ktl.lock:
+            if not self.supports_writes:
+                raise NotImplementedError(
+                    f"Keyword '{self.service}.{self.name}' does not support writes"
+                )
             self.writes.append(value)
             self.binary_writes.append(binary)
             self._ktl.writes.append((self.service, self.name, value))
@@ -181,6 +199,10 @@ class FakeKeyword:
 
     def monitor(self, start=True, prime=True, wait=True):
         with self._ktl.lock:
+            if not self.supports_broadcasts and not self.supports_reads:
+                raise NotImplementedError(
+                    f"Keyword '{self.service}.{self.name}' does not support broadcasts or reads"
+                )
             self.monitored = start
 
     def callback(self, function, remove=False, preferred=False):
@@ -307,35 +329,50 @@ class Simulator:
         The fake module, to install in place of :mod:`ktl`.
     slew_calls : :obj:`list`
         Each commanded slew, as ``(ra, dec)`` in hours and degrees, converted
-        from the binary radians written to ``POCORAD``/``POCODECD``.  A
-        target written any other way (e.g. as ascii) is an error.
+        from the binary radians written to ``POCRAD``/``POCDECD``.  A target
+        written any other way (e.g. as ascii) is an error.
     reaches_target : :obj:`bool`
-        Whether a commanded slew arrives (``POCOT`` goes to ``0``) or fails
-        (``-1``).
+        Whether a commanded slew arrives (``POCOT`` and ``POCOCMD`` go to
+        ``0``) or fails (``-1``).
+    loads_desired_target : :obj:`bool`
+        Whether writing ``POCDECD`` makes the desired position
+        (``POCRAD``/``POCDECD``) the target (``POCRAT``/``POCDECT``) before
+        moving; if not, it moves to the old target.
+    moves_to_same_target : :obj:`bool`
+        Whether a commanded slew starts a move (``POCOCMD`` to ``1``) when
+        the telescope is already on the target.
     exposure_error : :obj:`str` or None
         If set, exposures fail: ``EXPSTATE`` ends at ``Error``, ``EXPRESULT``
         holds the file name followed by this message, and ``FITSFILE`` doesn't
         change.
     reports_file : :obj:`bool`
         Whether a successful exposure updates ``FITSFILE``.
-    guider_offsets : :obj:`list`
-        Each guider offset written, as ``(keyword, radians)`` (``POCGDIX`` or
-        ``POCGDIY``).  An offset written any way but as binary radians is an
-        error.
-    guider_arms : :obj:`bool`
-        Whether writing ``POCGDFIN`` arms it (sets it to ``1``); if not, it
-        reads ``0``.
-    guider_move_succeeds : :obj:`bool`
-        Whether a guider offset finishes (``POCGDFIN`` goes to ``0``) or fails
-        (``-1``).
-    guider_move_finishes : :obj:`bool`
-        Whether a guider offset finishes at all; if not, ``POCGDFIN`` stays
-        ``1``.
     on_target_marks : :obj:`int`
         How many times ``POCGDOT`` has been written.
     marks_on_target : :obj:`bool`
         Whether writing ``POCGDOT`` brings ``POCOT`` to ``0``; if not, it stays
         ``1``.
+    relative_moves : :obj:`list`
+        Each relative move written, as ``(keyword, radians)`` (``POCRARC`` or
+        ``POCDERE``).  A move written any way but as binary radians is an
+        error.
+    relative_move_starts : :obj:`bool`
+        Whether a relative move starts (``POCOCMD`` to ``1``); if not, nothing
+        changes.
+    ignored_relative_moves : :obj:`set`
+        Relative-move keywords (``POCRARC``, ``POCDERE``) whose writes are
+        recorded but otherwise ignored.
+    relative_move_succeeds : :obj:`bool`
+        Whether a relative move that starts finishes (``POCOCMD`` to ``0``) or
+        fails (``-1``).
+    relative_ra_scale : :obj:`float`
+        The factor by which an RA relative move (``POCRARC``) grows its total
+        (``POCRARCT``), to mimic poco's totals not exactly reproducing a large
+        offset; ``1`` by default.
+    mark_folds_offsets : :obj:`bool`
+        Whether writing ``POCGDOT`` moves the relative offsets
+        (``POCRARCT``/``POCDERET``) into the guider correction
+        (``POCGDX``/``POCGDY``) and zeroes them.
     """
 
     def __init__(self, make_frame=None, directory=None, focus=340.):
@@ -344,14 +381,19 @@ class Simulator:
         self.exposure_count = 0
         self.slew_calls = []
         self.reaches_target = True
+        self.loads_desired_target = True
+        self._target = None  # the target (hours, degrees), unrounded, once one is loaded
+        self.moves_to_same_target = True
         self.exposure_error = None
         self.reports_file = True
-        self.guider_offsets = []
-        self.guider_arms = True
-        self.guider_move_succeeds = True
-        self.guider_move_finishes = True
         self.on_target_marks = 0
         self.marks_on_target = True
+        self.relative_moves = []
+        self.relative_move_starts = True
+        self.ignored_relative_moves = set()
+        self.relative_move_succeeds = True
+        self.relative_ra_scale = 1.
+        self.mark_folds_offsets = True
         self.ktl = FakeKTL()
 
         poco = 'nickelpoco'
@@ -361,16 +403,30 @@ class Simulator:
         define(poco, 'POCOT', 0)
         define(poco, 'POCORAA', '00:00:00.00')
         define(poco, 'POCODECA', '+00:00:00.0')
-        define(poco, 'POCORAD', '00:00:00.00')
-        define(poco, 'POCODECD', '+00:00:00.0', on_write=self._on_slew)
+        define(poco, 'POCRAA', '00:00:00.00')
+        define(poco, 'POCDECA', '+00:00:00.0')
+        define(poco, 'POCRAD', '00:00:00.00')
+        define(poco, 'POCDECD', '+00:00:00.0', on_write=self._on_slew)
+        define(poco, 'POCRAT', '00:00:00.00')
+        define(poco, 'POCDECT', '+00:00:00.0')
+        define(poco, 'POCOBJNA', '')
+        define(poco, 'POCRAC', '00:00:00.00')
+        define(poco, 'POCDECC', '+00:00:00.0')
+        define(poco, 'POCOCMD', 0)
         define(poco, 'POCSECPA', focus)
         define(poco, 'POCSECPD', focus, on_write=self._on_focus)
         define(poco, 'POCSECLK', 'on')
         define(poco, 'POCHEART', 0)
-        define(poco, 'POCGDFIN', 0, on_write=self._on_guider_arm)
-        define(poco, 'POCGDIX', 0., on_write=lambda value: self._on_guider_offset('POCGDIX'))
-        define(poco, 'POCGDIY', 0., on_write=lambda value: self._on_guider_offset('POCGDIY'))
         define(poco, 'POCGDOT', 0, on_write=self._on_guider_on_target)
+        define(poco, 'POCGDX', 0.)
+        define(poco, 'POCGDY', 0.)
+        define(poco, 'POCRARC', 0., on_write=lambda value: self._on_relative_move('POCRARC'))
+        define(poco, 'POCDERE', 0., on_write=lambda value: self._on_relative_move('POCDERE'))
+        define(poco, 'POCRARCT', 0.)
+        define(poco, 'POCDERET', 0.)
+        # Write-only in poco: reading them raises, as in ktl.
+        for name in ('POCGDOT', 'POCRARC', 'POCDERE'):
+            self.ktl.keyword(poco, name).supports_reads = False
 
         cam = 'nscicam'
         define(cam, 'EXPSTATE', 'Ready')
@@ -408,21 +464,42 @@ class Simulator:
 
     @property
     def ra(self):
-        """The telescope's actual RA in hours (``POCORAA``)."""
-        return Angle(self.keyword('nickelpoco', 'POCORAA').value, unit='hourangle').hour
+        """The telescope's actual RA in hours (``POCRAA``)."""
+        return Angle(self.keyword('nickelpoco', 'POCRAA').value, unit='hourangle').hour
 
     @ra.setter
     def ra(self, hours):
+        # The simulation has a single frame: the actual position is the same
+        # in the catalog (POCRAA) and observed (POCORAA) keywords.
         self._set('nickelpoco', 'POCORAA', _sexagesimal(hours, 'hourangle', 2))
+        self._set('nickelpoco', 'POCRAA', _sexagesimal(hours, 'hourangle', 2))
+        self._update_commanded()
 
     @property
     def dec(self):
-        """The telescope's actual Dec in degrees (``POCODECA``)."""
-        return Angle(self.keyword('nickelpoco', 'POCODECA').value, unit='deg').deg
+        """The telescope's actual Dec in degrees (``POCDECA``)."""
+        return Angle(self.keyword('nickelpoco', 'POCDECA').value, unit='deg').deg
 
     @dec.setter
     def dec(self, degrees):
         self._set('nickelpoco', 'POCODECA', _sexagesimal(degrees, 'deg', 1))
+        self._set('nickelpoco', 'POCDECA', _sexagesimal(degrees, 'deg', 1))
+        self._update_commanded()
+
+    def _update_commanded(self):
+        """
+        Set the commanded position (``POCRAC``/``POCDECC``) to the actual one
+        plus the relative offset totals.  Unlike poco, the simulation has a
+        single frame, and the actual position doesn't follow relative moves,
+        so the commanded position is where the telescope would be.
+        """
+        poco = 'nickelpoco'
+        east = float(self.keyword(poco, 'POCRARCT').value)  # radians, plate (on sky)
+        north = float(self.keyword(poco, 'POCDERET').value)
+        dec = self.dec + np.degrees(north)
+        ra = self.ra + Angle(east / np.cos(np.radians(self.dec)), unit='rad').hour
+        self._set(poco, 'POCRAC', _sexagesimal(ra % 24, 'hourangle', 2))
+        self._set(poco, 'POCDECC', _sexagesimal(dec, 'deg', 1))
 
     @property
     def movement_allowed(self):
@@ -457,41 +534,122 @@ class Simulator:
         self._set('nickelpoco', 'POCSECLK', 'off', pending=['on'])
 
     def _on_slew(self, dec):
-        """``POCODECD`` written (after ``POCORAD``): the telescope slews."""
-        rad = self.keyword('nickelpoco', 'POCORAD')
-        decd = self.keyword('nickelpoco', 'POCODECD')
-        if not (rad.binary_writes[-1:] == [True] and decd.binary_writes[-1:] == [True]):
-            raise AssertionError('The slew target must be written as binary radians.')
-        ra = Angle(float(rad.value), unit='rad').hour
-        dec = Angle(float(dec), unit='rad').deg
+        """
+        ``POCDECD`` written (after ``POCRAD``): the desired position becomes
+        the target (if :attr:`loads_desired_target`), and the telescope
+        moves there (see :meth:`_move`).
+        """
+        if self.loads_desired_target:
+            self._load_target('POCRAD', 'POCDECD')
+        self._move()
+
+    def _load_target(self, ra_name, dec_name):
+        """Set ``POCRAT``/``POCDECT`` from the binary radians written to two keywords."""
+        poco = 'nickelpoco'
+        ra_key, dec_key = self.keyword(poco, ra_name), self.keyword(poco, dec_name)
+        if not (ra_key.binary_writes[-1:] == [True] and dec_key.binary_writes[-1:] == [True]):
+            raise AssertionError(f'{ra_name}/{dec_name} must be written as binary radians.')
+        # Kept unrounded for the move; POCRAT/POCDECT show it as rounded text.
+        self._target = (Angle(float(ra_key.value), unit='rad').hour,
+                        Angle(float(dec_key.value), unit='rad').deg)
+        self._set(poco, 'POCRAT', _sexagesimal(self._target[0], 'hourangle', 2))
+        self._set(poco, 'POCDECT', _sexagesimal(self._target[1], 'deg', 1))
+
+    def _move(self):
+        """
+        Move to the target (``POCRAT``/``POCDECT``), clearing the relative
+        offsets: ``POCOCMD`` and ``POCOT`` read ``1``, then ``0`` (or ``-1``)
+        once waited for.  If the telescope
+        is already on the target and not :attr:`moves_to_same_target`,
+        nothing changes.
+        """
+        poco = 'nickelpoco'
+        if self._target is None:
+            ra = Angle(self.keyword(poco, 'POCRAT').value, unit='hourangle').hour
+            dec = Angle(self.keyword(poco, 'POCDECT').value, unit='deg').deg
+        else:
+            ra, dec = self._target
+        there = abs(ra - self.ra) < 1e-6 and abs(dec - self.dec) < 1e-6
+        if there and not self.moves_to_same_target:
+            return
         self.slew_calls.append((ra, dec))
+        result = 0 if self.reaches_target else -1
+        # A new target clears the relative offsets, as in poco.
+        self._set(poco, 'POCRARCT', 0.)
+        self._set(poco, 'POCDERET', 0.)
         if self.reaches_target:
             self.ra, self.dec = ra, dec
-            self._set('nickelpoco', 'POCOT', 1, pending=[0])
         else:
-            self._set('nickelpoco', 'POCOT', 1, pending=[-1])
-
-    def _on_guider_arm(self, value):
-        """``POCGDFIN`` written: it reads ``1`` (if :attr:`guider_arms`)."""
-        self._set('nickelpoco', 'POCGDFIN', 1 if self.guider_arms else 0)
-
-    def _on_guider_offset(self, name):
-        """
-        ``POCGDIX``/``POCGDIY`` written: the move finishes when waited for
-        (``POCGDFIN`` goes to ``0`` or ``-1``), unless it never does.
-        """
-        keyword = self.keyword('nickelpoco', name)
-        if keyword.binary_writes[-1:] != [True]:
-            raise AssertionError(f'{name} must be written as binary radians.')
-        self.guider_offsets.append((name, float(keyword.value)))
-        if self.guider_move_finishes:
-            result = 0 if self.guider_move_succeeds else -1
-            self.keyword('nickelpoco', 'POCGDFIN').pending = [result]
+            self._update_commanded()
+        self._set(poco, 'POCOCMD', 1, pending=[result])
+        self._set(poco, 'POCOT', 1, pending=[result])
 
     def _on_guider_on_target(self, value):
-        """``POCGDOT`` written: ``POCOT`` goes to ``0`` (if :attr:`marks_on_target`)."""
+        """
+        ``POCGDOT`` written: the relative offsets move into the guider
+        correction (if :attr:`mark_folds_offsets`; the RA offset divided by
+        cos(Dec), as poco keeps ``POCGDX`` in true RA), and ``POCOT`` goes to
+        ``0`` (if :attr:`marks_on_target`).
+        """
+        poco = 'nickelpoco'
         self.on_target_marks += 1
-        self._set('nickelpoco', 'POCOT', 1, pending=[0] if self.marks_on_target else [])
+        if self.mark_folds_offsets:
+            # POCGDX is an angle of RA: poco folds in the RA offset in true RA
+            # (POCRARET), i.e. the on-sky (plate) total over cos(Dec).
+            cos_dec = np.cos(np.radians(self.dec))
+            for total, correction, scale in (('POCRARCT', 'POCGDX', 1 / cos_dec),
+                                             ('POCDERET', 'POCGDY', 1.)):
+                offset = float(self.keyword(poco, total).value) * scale
+                self._set(poco, correction, float(self.keyword(poco, correction).value) + offset)
+                self._set(poco, total, 0.)
+            self._update_commanded()
+        self._set(poco, 'POCOT', 1, pending=[0] if self.marks_on_target else [])
+
+    def _on_relative_move(self, name):
+        """
+        ``POCRARC``/``POCDERE`` written (if :attr:`relative_move_starts`, and
+        ``name`` isn't in :attr:`ignored_relative_moves`): the total
+        (``POCRARCT``/``POCDERET``) grows by the value (times
+        :attr:`relative_ra_scale` for RA), ``POCOCMD`` reads
+        ``1``, then ``0`` (or ``-1``) once waited for, and ``POCOT`` reads
+        ``1``, as with any offset applied.  A move written while one is
+        under way (``POCOCMD`` still ``1``) merges into it: one ``POCOCMD``
+        cycle for both, as poco does.
+        """
+        poco = 'nickelpoco'
+        keyword = self.keyword(poco, name)
+        if keyword.binary_writes[-1:] != [True]:
+            raise AssertionError(f'{name} must be written as binary radians.')
+        self.relative_moves.append((name, float(keyword.value)))
+        if not self.relative_move_starts or name in self.ignored_relative_moves:
+            return
+        total = self.keyword(poco, 'POCRARCT' if name == 'POCRARC' else 'POCDERET')
+        scale = self.relative_ra_scale if name == 'POCRARC' else 1.
+        self._set(poco, total.name, float(total.value) + scale * float(keyword.value))
+        self._update_commanded()
+        ocmd = self.keyword(poco, 'POCOCMD')
+        if ocmd.value != 1:
+            self._set(poco, 'POCOCMD', 1, pending=[0 if self.relative_move_succeeds else -1])
+        self._set(poco, 'POCOT', 1)
+
+    def add_relative_offset(self, east, north):
+        """
+        Add to the relative offset totals (``POCRARCT``/``POCDERET``) without
+        a move, as an offset from the observer GUI or a spell with tracking
+        off (whose drift poco records there) leaves them; ``POCOT`` reads
+        ``1``.
+
+        Parameters
+        ----------
+        east, north : :obj:`float`
+            Arcseconds on the sky.
+        """
+        poco = 'nickelpoco'
+        for name, arcsec in (('POCRARCT', east), ('POCDERET', north)):
+            total = self.keyword(poco, name)
+            self._set(poco, name, float(total.value) + Angle(arcsec, unit='arcsec').radian)
+        self._update_commanded()
+        self._set(poco, 'POCOT', 1)
 
     def _on_expose(self, value):
         """

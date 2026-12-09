@@ -1,18 +1,26 @@
 """Tests for :mod:`gui.controller`."""
 import logging
+import re
 from pathlib import Path
 import types
 
-from astropy.coordinates import Angle
+from astropy.coordinates import Angle, SkyCoord
+from astropy.io import fits
+from astropy.wcs import WCS
 import numpy as np
 import pytest
 
 from nickel_focus import focus
 from nickel_focus import log
+from nickel_focus import pointing
+from nickel_focus.finding_chart import FindingChart
+from nickel_focus.gui.model import finding_chart_worker
 from nickel_focus.gui.log_handler import QtLogHandler
 from nickel_focus.gui.qt import QtCore
 from nickel_focus.gui.views.main_window import MainWindow
+from nickel_focus.gui import controller as controller_module
 from nickel_focus.gui.controller import Controller
+from nickel_focus.tests.conftest import survey_hdu, three_star_frame
 from nickel_focus.tests.gui.keyboard import type_and_enter, type_text
 
 
@@ -21,6 +29,8 @@ def _configure_replay_tab(panel, focus_sweep):
     panel.replay_datadir_edit.setText(str(focus_sweep['datadir']))
     panel.replay_prefix_edit.setText(focus_sweep['prefix'])
     panel.replay_suffix_edit.setText(focus_sweep['suffix'])
+    # The sweep's files record no focus in their OBJECT: enter the grid.
+    panel.replay_focus_source_choice.set_current(panel.REPLAY_FOCUS_ENTRY)
     panel.replay_obsnum_spin.setValue(focus_sweep['obsnum'])
     panel.replay_start_spin.setValue(int(focus_sweep['focus_values'][0]))
     panel.replay_step_spin.setValue(
@@ -72,6 +82,12 @@ def _make_step_result(index=0, focus_value=350., fwhm=3.2, centroid=(12.3, 45.6)
         is_outlier=is_outlier)
 
 
+def _logged_best_focus(window):
+    """The best focus in the Log's 'Sequence finished' message, or None."""
+    match = re.search(r'Sequence finished: best focus ([-\d.]+)', _log_text(window))
+    return None if match is None else float(match.group(1))
+
+
 def _write_starlist(tmp_path, lines):
     """Write a small starlist file for a test to point the Slew tab's file field at."""
     path = tmp_path / 'stars.txt'
@@ -88,6 +104,7 @@ def _make_controller(focus_sweep):
 
 def test_start_focus_sequence_runs_to_completion_for_archive(qapp, focus_sweep):
     window, controller = _make_controller(focus_sweep)
+    before = window.control_panel.single_focus_spin.value()
 
     controller.start_focus_sequence()
     _wait_for_focus_worker(controller)
@@ -97,9 +114,149 @@ def test_start_focus_sequence_runs_to_completion_for_archive(qapp, focus_sweep):
         'image panel should have one entry per exposure'
     assert len(window.curve_panel._results) == len(focus_sweep['files']), \
         'curve panel should have one entry per exposure'
-    best_focus = round(focus_sweep['best_focus'])
-    assert window.control_panel.single_focus_spin.value() == pytest.approx(best_focus, abs=5), \
-        'the Single tab should default to the fitted best focus'
+    assert _logged_best_focus(window) == pytest.approx(focus_sweep['best_focus'], abs=5), \
+        'the fitted best focus should be logged'
+    assert window.control_panel.single_focus_spin.value() == before, \
+        "a replay's best focus may not suit the telescope now: it should not become the " \
+        "Single tab's focus value"
+    assert "A replay doesn't change the Single tab's focus value." in _log_text(window), \
+        'the Log should say the focus value was left alone'
+
+
+def _record_focus_in_object(focus_sweep, order=None):
+    """
+    Write each sweep file's focus into its OBJECT, as the camera records it;
+    with ``order``, renumber the files so they were taken in that order of
+    the sweep's focus values (e.g. as an Auto sequence takes them).
+    """
+    files, values = focus_sweep['files'], focus_sweep['focus_values']
+    order = range(len(files)) if order is None else order
+    data = [fits.getdata(files[i]) for i in order]
+    for path, frame, i in zip(files, data, order):
+        header = fits.Header()
+        header['OBJECT'] = f'Focusing03: focus={values[i]:.1f}'
+        fits.writeto(path, frame, header=header, overwrite=True)
+    return [values[i] for i in order]
+
+
+def _object_name_replay(focus_sweep):
+    window, controller = _make_controller(focus_sweep)
+    panel = window.control_panel
+    panel.replay_focus_source_choice.set_current(panel.REPLAY_FOCUS_OBJECT)
+    panel.replay_obsnum_end_spin.setValue(focus_sweep['obsnum'] + len(focus_sweep['files']) - 1)
+    # A grid that matches nothing: it must be ignored.
+    panel.replay_start_spin.setValue(200)
+    panel.replay_step_spin.setValue(1)
+    panel.replay_nstep_spin.setValue(3)
+    return window, controller
+
+
+def test_replay_reads_the_focus_from_object(qapp, focus_sweep):
+    taken = _record_focus_in_object(focus_sweep, order=[2, 3, 1, 0, 4])  # out of order
+    window, controller = _object_name_replay(focus_sweep)
+
+    controller.start_focus_sequence()
+    _wait_for_focus_worker(controller)
+
+    assert controller.focus_sequence.observed_focus == taken, \
+        "each exposure's focus should come from its OBJECT, in the order taken"
+    assert len(window.curve_panel._results) == len(focus_sweep['files']), \
+        'every exposure from Obsnum Start to End should be replayed'
+    assert _logged_best_focus(window) == pytest.approx(focus_sweep['best_focus'], abs=5), \
+        'the fit should recover the best focus'
+
+
+def test_replay_refuses_exposures_without_a_focus_in_object(qapp, focus_sweep):
+    window, controller = _object_name_replay(focus_sweep)  # the files have no OBJECT
+
+    controller.start_focus_sequence()
+
+    assert controller.focus_worker is None, 'nothing should be replayed'
+    text = _log_text(window)
+    assert 'no focus value' in text and focus_sweep['files'][0].name in text, \
+        'the files without a focus should be named'
+    assert 'choose "Entry"' in text, 'the observer should be pointed to "Entry"'
+
+
+def test_replay_refuses_an_end_before_the_start(qapp, focus_sweep):
+    _record_focus_in_object(focus_sweep)
+    window, controller = _object_name_replay(focus_sweep)
+    window.control_panel.replay_obsnum_end_spin.setValue(focus_sweep['obsnum'] - 1)
+
+    controller.start_focus_sequence()
+
+    assert controller.focus_worker is None, 'nothing should be replayed'
+    assert 'is before the starting one' in _log_text(window), 'the mistake should be reported'
+
+
+def test_replay_reports_missing_files_up_to_the_end(qapp, focus_sweep):
+    _record_focus_in_object(focus_sweep)
+    window, controller = _object_name_replay(focus_sweep)
+    window.control_panel.replay_obsnum_end_spin.setValue(focus_sweep['obsnum'] + 6)
+
+    controller.start_focus_sequence()
+
+    assert controller.focus_worker is None, 'nothing should be replayed'
+    assert f"{focus_sweep['prefix']}{focus_sweep['obsnum'] + 6}" in _log_text(window), \
+        'the missing files should be named'
+
+
+def _progress_while_running(controller, button):
+    """
+    Start the configured sequence and collect ``button``'s text when it
+    starts and after each step is handled, then wait for the sequence to end.
+    """
+    controller.start_focus_sequence()
+    texts = [button.text()]
+    # Connected after the Controller's slot, so it runs after it.
+    controller.focus_worker.stepComplete.connect(lambda result: texts.append(button.text()))
+    _wait_for_focus_worker(controller)
+    return texts
+
+
+def test_replay_shows_its_progress_on_load(qapp, focus_sweep):
+    window, controller = _make_controller(focus_sweep)
+    button = window.control_panel.replay_load_button
+
+    texts = _progress_while_running(controller, button)
+
+    assert texts == [
+        'Loading image 1/5 ...', 'Loading image 2/5 ...', 'Loading image 3/5 ...',
+        'Loading image 4/5 ...', 'Loading image 5/5 ...', 'Loading image 5/5 ...',
+    ], 'Load should show the image being loaded, out of the total'
+    assert button.text() == 'Load', 'Load should be restored once the sequence ends'
+
+
+def test_grid_and_auto_show_their_progress_on_acquire(qapp, fake_hardware):
+    window = MainWindow()
+    controller = Controller(window)
+    panel = window.control_panel
+    panel.tabs.setCurrentWidget(panel.grid_tab)
+    panel.grid_nstep_spin.setValue(3)
+
+    grid = _progress_while_running(controller, panel.grid_acquire_button)
+
+    assert grid == ['Acquiring step 1/3 ...', 'Acquiring step 2/3 ...',
+                    'Acquiring step 3/3 ...', 'Acquiring step 3/3 ...'], \
+        "Grid's Acquire should show the step under way, out of the total"
+    assert panel.grid_acquire_button.text() == 'Acquire', 'Acquire should be restored'
+
+    panel.tabs.setCurrentWidget(panel.auto_tab)
+    auto = _progress_while_running(controller, panel.auto_acquire_button)
+
+    assert auto[:3] == ['Acquiring step 1 ...', 'Acquiring step 2 ...', 'Acquiring step 3 ...'], \
+        "Auto's Acquire should show the step under way, with no total"
+    assert panel.auto_acquire_button.text() == 'Acquire', 'Acquire should be restored'
+
+
+def test_a_failed_sequence_restores_the_button(qapp, focus_sweep):
+    focus_sweep['files'][2].unlink()  # the third image is missing: the sequence can't start
+    window, controller = _make_controller(focus_sweep)
+
+    controller.start_focus_sequence()
+
+    assert window.control_panel.replay_load_button.text() == 'Load', \
+        'a sequence that never starts should leave Load as it was'
 
 
 def test_archive_sequence_never_uses_hardware(qapp, focus_sweep, fake_hardware):
@@ -169,7 +326,7 @@ def test_stop_delegates_to_the_focus_worker(qapp):
 
     assert stop_calls == [True], 'stop() should call request_stop() on the active worker'
     assert 'Stopping' in _log_text(window), \
-        'stop() should log that it is waiting for the current exposure'
+        'stop() should log that it is waiting for the current step'
 
 
 def test_stop_is_a_noop_with_nothing_running(qapp):
@@ -301,7 +458,7 @@ def test_take_single_exposure_is_a_noop_while_something_is_running(qapp):
 
     controller.take_single_exposure(340.)
 
-    assert controller._standalone_focus_sequence is None, \
+    assert controller._single_sequence is None, \
         'a take-single-exposure request should be ignored while something is running'
 
 
@@ -328,17 +485,18 @@ def test_take_single_exposure_runs_against_fake_hardware(qapp, fake_hardware):
 
     assert controller.focus_worker is None, 'worker should be cleared once the exposure finishes'
     assert fake_hardware['sim'].focus == 345., 'the simulated focus should have been commanded'
-    assert controller.focus_sequence is None, \
-        'a standalone single exposure should not create/replace a loaded sequence'
+    assert isinstance(controller.focus_sequence, focus.ManualFocusSequence), \
+        'a single exposure with nothing loaded should start a dataset of its own'
+    assert len(controller.focus_sequence.exposures) == 1, 'the exposure should join the dataset'
     assert len(window.image_panel._results) == 1, \
         'the exposure should be displayed in the image panel'
-    assert window.curve_panel._results == [], \
-        'a standalone exposure should not appear on the focus curve'
+    assert len(_curve_points(window)) == 1, 'the exposure should be plotted on the focus curve'
+    assert controller._single_sequence is None, 'the hardware handle should be released'
     assert f'{345:.0f}' in _log_text(window), \
         'the result should be logged, and so shown on the Log tab'
 
 
-def test_source_selection_reanalyzes_a_standalone_exposure(qapp, fake_hardware):
+def test_source_selection_reanalyzes_a_single_exposure(qapp, fake_hardware):
     window = MainWindow()
     controller = Controller(window)
     controller.take_single_exposure(345.)
@@ -353,17 +511,16 @@ def test_source_selection_reanalyzes_a_standalone_exposure(qapp, fake_hardware):
         'reanalysis should update the exposure in place, not add a duplicate'
     assert window.image_panel._current.exposure == original_exposure, \
         'still the same exposure, just reanalyzed'
-    assert window.curve_panel._results == [], \
-        'a standalone reanalyzed exposure still should not appear on the focus curve'
+    assert len(_curve_points(window)) == 1, 'the reanalyzed exposure should stay on the curve'
 
 
-def test_start_focus_sequence_discards_standalone_focus_sequence_state(qapp, fake_hardware):
+def test_start_focus_sequence_clears_single_exposures(qapp, fake_hardware):
     window = MainWindow()
     controller = Controller(window)
     controller.take_single_exposure(345.)
     _wait_for_focus_worker(controller)
-    assert controller._standalone_focus_sequence is not None, \
-        'setup: a standalone exposure should exist'
+    single = controller.focus_sequence
+    assert single is not None, 'setup: a single exposure should have started a dataset'
 
     panel = window.control_panel
     panel.tabs.setCurrentWidget(panel.grid_tab)
@@ -372,9 +529,10 @@ def test_start_focus_sequence_discards_standalone_focus_sequence_state(qapp, fak
     panel.grid_nstep_spin.setValue(5)
     controller.start_focus_sequence()
 
-    assert controller._standalone_focus_sequence is None, \
-        'starting a new sequence should discard standalone single-exposure state'
+    assert controller.focus_sequence is not single, 'a new sequence should replace the dataset'
     _wait_for_focus_worker(controller)
+    assert len(window.image_panel._results) == 5, \
+        'only the new sequence\'s exposures should remain'
 
 
 def test_controller_without_ktl_shows_placeholder_current_position(qapp):
@@ -452,6 +610,26 @@ def test_current_position_follows_the_telescope(qapp, fake_telescope):
         'the display should follow a broadcast Dec change'
 
 
+def test_current_position_is_the_actual_catalog_position(qapp, fake_telescope):
+    # Poco's observed position (POCORAA/POCODECA) is some 10-20 arcmin from the
+    # catalog frame of the target fields; its commanded one (POCRAC/POCDECC)
+    # doesn't follow the telescope as it moves.
+    window = MainWindow()
+    controller = Controller(window)
+    fake_telescope.keyword('nickelpoco', 'POCRAA').value = '00:30:48.78'
+    fake_telescope.keyword('nickelpoco', 'POCDECA').value = '28:06:42.4'
+    fake_telescope.keyword('nickelpoco', 'POCORAA').value = '00:32:34.26'
+    fake_telescope.keyword('nickelpoco', 'POCODECA').value = '28:20:42.9'
+    fake_telescope.keyword('nickelpoco', 'POCRAC').value = '05:00:00.00'
+    fake_telescope.keyword('nickelpoco', 'POCDECC').value = '10:00:00.0'
+    _deliver_broadcasts(controller)
+    panel = window.control_panel
+
+    assert (panel.slew_current_ra_label.text(), panel.slew_current_dec_label.text()) == \
+        ('00:30:48.78', '+28:06:42.40'), \
+        'the display should show the actual position in the catalog frame (POCRAA/POCDECA)'
+
+
 def test_current_position_redraws_are_rate_limited(qapp, fake_telescope, monkeypatch):
     window = MainWindow()
     controller = Controller(window)
@@ -472,7 +650,7 @@ def test_unparseable_position_is_logged_once(qapp, caplog, fake_telescope):
     window = MainWindow()
     controller = Controller(window)
     _deliver_broadcasts(controller)
-    raa = fake_telescope.keyword('nickelpoco', 'POCORAA')
+    raa = fake_telescope.keyword('nickelpoco', 'POCRAA')
 
     with caplog.at_level(logging.INFO, logger='nickel_focus'):
         raa.value = 'garbage'
@@ -485,6 +663,29 @@ def test_unparseable_position_is_logged_once(qapp, caplog, fake_telescope):
     assert warnings[0].exc_info is not None, 'the traceback should be logged'
     assert window.control_panel.slew_current_ra_label.text() == '—', \
         'an unparseable position should show the placeholder'
+
+
+def test_move_to_target_sets_the_object_name(qapp, fake_telescope):
+    window = MainWindow()
+    controller = Controller(window)
+    window.control_panel.slew_target_name_edit.setText('Focusing 00')
+
+    controller.move_to_target('05:30:00', '+20:15:00')
+    _wait_for_slew_worker(controller)
+
+    assert fake_telescope.keyword('nickelpoco', 'POCOBJNA').writes == ['Focusing 00'], \
+        "the Slew tab's target name, space included, should become poco's object name"
+
+
+def test_move_to_target_without_a_name_leaves_the_object_name(qapp, fake_telescope):
+    window = MainWindow()
+    controller = Controller(window)
+
+    controller.move_to_target('05:30:00', '+20:15:00')
+    _wait_for_slew_worker(controller)
+
+    assert fake_telescope.keyword('nickelpoco', 'POCOBJNA').writes == [], \
+        'with no target name, the object name should not be written'
 
 
 def test_move_to_target_runs_against_fake_telescope(qapp, fake_telescope):
@@ -613,6 +814,19 @@ def test_find_nearest_pointing_populates_target_fields(qapp, fake_telescope):
         'the target RA field should be populated with the found target'
     assert 'Pointing' in _log_text(window), \
         'the found target name should be reported'
+
+
+def test_find_nearest_searches_from_the_catalog_position(qapp, fake_telescope):
+    fake_telescope.ra, fake_telescope.dec = 0.5, 29.75  # actual, catalog frame: near Pointing00
+    fake_telescope.keyword('nickelpoco', 'POCORAA').value = '12:00:00.00'  # observed: far away
+    fake_telescope.keyword('nickelpoco', 'POCODECA').value = '-20:00:00.0'
+    window = MainWindow()
+    controller = Controller(window)
+
+    controller.find_nearest_pointing()
+
+    assert window.control_panel.get_target_name() == 'Pointing00', \
+        'the search should start from the catalog-frame position (POCRAA/POCDECA), not POCORAA'
 
 
 def test_find_nearest_focus_populates_target_fields(qapp, fake_telescope):
@@ -846,7 +1060,7 @@ def test_status_indicators_are_red_without_ktl(qapp):
         'without ktl, neither service should be connected'
     assert set(_indicator_states(window).values()) == {'error'}, \
         'every indicator should be red without a ktl connection'
-    assert window.status_bar.indicators['focus'].text() == 'Focus', \
+    assert window.status_bar.indicators['focus'].text() == 'Focus —', \
         'with no focus value to show, the Focus indicator keeps its default text'
 
 
@@ -867,7 +1081,6 @@ def test_status_indicators_are_red_without_ktl(qapp):
     ('_expstate_state', 'Start', 'warn'),
 ])
 def test_status_state_mappings(function, value, expected):
-    from nickel_focus.gui import controller as controller_module
     assert getattr(controller_module, function)(value) == expected, \
         f'{function}({value!r}) should map to {expected!r}'
 
@@ -886,7 +1099,7 @@ def test_status_indicators_start_at_the_keyword_values(qapp, fake_hardware):
     assert _indicator_states(window) == {
         'movement': 'ok', 'track': 'warn', 'target': 'warn', 'focus': 'ok', 'exp': 'warn',
     }, 'each indicator should start at its keyword value'
-    assert window.status_bar.indicators['focus'].text() == '345.2', \
+    assert window.status_bar.indicators['focus'].text() == 'Focus 345.2', \
         'the Focus indicator should show the current focus value'
 
 
@@ -907,7 +1120,7 @@ def test_status_indicators_follow_broadcasts(qapp, fake_hardware):
     states = _indicator_states(window)
     assert states['movement'] == 'error', 'disabled movement should turn the Slew indicator red'
     assert states['exp'] == 'warn', 'an exposure in progress should turn the Exp indicator yellow'
-    assert window.status_bar.indicators['focus'].text() == '352.1', \
+    assert window.status_bar.indicators['focus'].text() == 'Focus 352.1', \
         'the Focus indicator should follow the focus value'
 
 
@@ -1171,13 +1384,31 @@ def test_sequence_object_is_the_found_target(qapp, fake_hardware):
     ], "each exposure's OBJECT should be the found target's name and its focus"
 
 
+def test_object_name_ignores_the_apparent_frame(qapp, fake_hardware):
+    # At the telescope the observed position (POCORAA/POCODECA) is ~15 arcmin
+    # from the catalog target; the catalog-frame one (POCRAA/POCDECA) matches it.
+    window = MainWindow()
+    controller = Controller(window)
+    sim = fake_hardware['sim']
+    name = _find_focus_star(controller, window, sim)
+    _point_at_target(controller, window, sim)
+    sim.keyword('nickelpoco', 'POCODECA').value = Angle(sim.dec + 0.25, unit='deg').to_string(
+        unit='deg', sep=':', pad=True, precision=1)
+    _deliver_broadcasts(controller)
+
+    _run_grid(controller, window)
+
+    assert sim.keyword('nscicam', 'OBJECT').writes[0] == f'{name}: focus=340.0', \
+        'the target check should use the catalog-frame position, not the observed one'
+
+
 def test_an_edited_name_is_recorded(qapp, fake_hardware):
     window = MainWindow()
     controller = Controller(window)
     sim = fake_hardware['sim']
     _find_focus_star(controller, window, sim)
     _point_at_target(controller, window, sim)
-    type_text(window.control_panel.slew_target_name_edit, 'HD 12345')
+    type_and_enter(window.control_panel.slew_target_name_edit, 'HD 12345')
 
     _run_grid(controller, window)
 
@@ -1223,12 +1454,12 @@ def test_sequence_object_is_unknown_for_typed_coordinates(qapp, fake_hardware):
     controller = Controller(window)
     sim = fake_hardware['sim']
     _find_focus_star(controller, window, sim)
-    type_text(window.control_panel.slew_target_ra_edit, '01:00:00')
+    type_and_enter(window.control_panel.slew_target_ra_edit, '01:00:00')
 
     _run_grid(controller, window)
 
     assert window.control_panel.get_target_name() is None, \
-        'typing coordinates should clear the target name'
+        'accepting typed coordinates should clear the target name'
     assert sim.keyword('nscicam', 'OBJECT').writes[0] == 'unknown: focus=340.0', \
         "typed coordinates should give the object name 'unknown'"
 
@@ -1237,7 +1468,7 @@ def test_object_is_unknown_without_a_position_to_compare(qapp, caplog, fake_hard
     window = MainWindow()
     controller = Controller(window)
     window.control_panel.show_nearest_target('00:30:00.00', '+28:00:00.00', 'Focusing00')
-    controller._latest.pop(('nickelpoco', 'POCORAA'), None)  # no position received
+    controller._latest.pop(('nickelpoco', 'POCRAA'), None)  # no position received
 
     with caplog.at_level(logging.INFO, logger='nickel_focus'):
         _run_grid(controller, window)
@@ -1315,6 +1546,36 @@ def test_use_current_focus_fills_the_single_focus(qapp, fake_hardware):
         "the Single tab's focus should be the current focus, rounded"
 
 
+def test_single_focus_starts_at_the_current_focus(qapp, fake_hardware):
+    sim = fake_hardware['sim']
+    sim.keyword('nickelpoco', 'POCSECPA').value = 352.98
+    window = MainWindow()
+    controller = Controller(window)
+    _deliver_broadcasts(controller)
+    panel = window.control_panel
+
+    assert panel.single_focus_spin.value() == 353, \
+        'the focus value should start at the current focus, rounded'
+    assert panel.single_current_focus_label.text() == 'Focus 353.0', \
+        'the current focus should be shown beside "Use current focus"'
+
+    panel.single_focus_spin.setValue(360)
+    sim.keyword('nickelpoco', 'POCSECPA').value = 347.04
+    _deliver_broadcasts(controller)
+    assert panel.single_focus_spin.value() == 360, \
+        'a later focus value should not overwrite the value entered'
+    assert panel.single_current_focus_label.text() == 'Focus 347.0', \
+        'the current focus label should follow the focus'
+
+
+def test_current_focus_label_without_ktl(qapp):
+    window = MainWindow()
+    Controller(window)
+
+    assert window.control_panel.single_current_focus_label.text() == 'Focus —', \
+        'without a telescope connection the label should read "Focus —"'
+
+
 def test_acquire_at_the_current_focus_does_not_move_it(qapp, caplog, fake_hardware):
     sim = fake_hardware['sim']  # starts with the focus at 340, commanded and actual
     window = MainWindow()
@@ -1362,11 +1623,11 @@ def test_controller_shares_one_service_per_ktl_service(qapp, fake_hardware):
     assert controller.telescope.poco is controller.poco, \
         'the Slew tab should use the shared telescope service'
     controller.take_single_exposure(345.)
-    standalone = controller._standalone_focus_sequence
+    single = controller._single_sequence
     _wait_for_focus_worker(controller)
-    assert standalone._focus.poco is controller.poco, \
+    assert single._focus.poco is controller.poco, \
         'a single exposure should use the shared telescope service'
-    assert standalone._exposure.cam is controller.cam, \
+    assert single._exposure.cam is controller.cam, \
         'a single exposure should use the shared camera service'
 
 
@@ -1428,6 +1689,53 @@ def test_p_key_sets_a_pending_offset(qapp, fake_hardware):
     assert f'{offset.text()}.' in _log_text(window), 'the offset should be logged'
 
 
+def test_p_key_logs_the_calculation(qapp, fake_hardware):
+    window, controller = _single_exposure_with_offset(fake_hardware)
+    result = window.image_panel.current_result
+    offset = controller.pointing_offset
+    (sx, sy), (cx, cy) = offset.star, offset.center
+    scale = focus.ARCSEC_PER_UNBINNED_PIXEL * result.binning
+
+    text = _log_text(window)
+
+    assert f'Pointing offset measured on {result.exposure.name} ' in text, \
+        'the exposure should be named'
+    assert f'({result.binning}x{result.binning} binning, {scale:.4f}″/pixel)' in text, \
+        'the binning and pixel scale should be given'
+    assert f'star at ({sx:.2f}, {sy:.2f}), image center ({cx:.2f}, {cy:.2f})' in text, \
+        'the star and image center should be given'
+    assert f'the star is {sx - cx:+.2f}, {sy - cy:+.2f} pixels from the center' in text, \
+        "the star's displacement in pixels should be given"
+    assert f'telescope moves {offset.east:+.2f}″ E, {offset.north:+.2f}″ N.' in text, \
+        'the offset should be given, signed, to the hundredth of an arcsecond'
+
+
+def test_p_key_after_an_offset_logs_what_remains(qapp, fake_hardware):
+    window, controller = _applied_offset(fake_hardware)
+    applied = controller._last_applied_offset
+    assert applied is not None, 'setup: the applied offset should be remembered'
+    _single(controller, 345.)
+    x, y = window.image_panel.current_result.centroid
+
+    window.image_panel.pointingStarSelected.emit(x, y)
+
+    new = controller.pointing_offset
+    assert (f'Since the last offset applied ({applied.text()}, measured on '
+            f'{applied.exposure.name}), the star is {new.text()} from the center: '
+            f'{100 * new.size / applied.size:.0f}% of that offset') in _log_text(window), \
+        'what remains of the applied offset should be logged'
+
+
+def test_a_slew_forgets_the_applied_offset(qapp, fake_hardware):
+    window, controller = _applied_offset(fake_hardware)
+
+    controller.move_to_target('05:30:00', '+20:15:00')
+    _wait_for_slew_worker(controller)
+
+    assert controller._last_applied_offset is None, \
+        'an offset applied to the last target says nothing about the next one'
+
+
 def test_p_key_away_from_any_star_keeps_the_offset(qapp, fake_hardware):
     window, controller = _single_exposure_with_offset(fake_hardware)
     offset = controller.pointing_offset
@@ -1460,11 +1768,14 @@ def test_apply_pointing_offset_runs_against_fake_telescope(qapp, fake_hardware):
     window.control_panel.slew_offset_button.click()
     _wait_for_offset_worker(controller)
 
-    assert sim.guider_offsets == [
-        ('POCGDIX', pytest.approx(Angle(offset.east, unit='arcsec').radian)),
-        ('POCGDIY', pytest.approx(Angle(offset.north, unit='arcsec').radian)),
-    ], 'the pending offset should be written to the guider offsets'
-    assert sim.on_target_marks == 1, 'the telescope should be marked on target'
+    assert sim.relative_moves == [
+        ('POCRARC', pytest.approx(Angle(offset.east, unit='arcsec').radian)),
+        ('POCDERE', pytest.approx(Angle(offset.north, unit='arcsec').radian)),
+    ], 'the pending offset should be written as relative moves'
+    assert sim.on_target_marks == 0, 'applying the offset should not mark the target centered'
+    _deliver_broadcasts(controller)
+    assert window.control_panel.single_mark_button.isEnabled(), \
+        '"Mark centered" should be enabled once the offset is applied'
     assert controller.offset_worker is None, 'the worker should be cleared once finished'
     assert controller.pointing_offset is None, 'an applied offset should no longer be pending'
     button = window.control_panel.slew_offset_button
@@ -1473,11 +1784,116 @@ def test_apply_pointing_offset_runs_against_fake_telescope(qapp, fake_hardware):
     assert window.image_panel._pointing_offset is None, 'the offset should no longer be drawn'
     assert 'Take a Single exposure to check the pointing.' in _log_text(window), \
         'the observer should be reminded to check'
+    assert 'press "Mark centered" on the Single tab' in _log_text(window), \
+        'the observer should be told how to keep the offset'
+
+
+def _wait_for_mark_worker(controller, timeout_ms=5000):
+    worker = controller.mark_worker
+    if worker is None:
+        return
+    loop = QtCore.QEventLoop()
+    worker.finished.connect(loop.quit)
+    QtCore.QTimer.singleShot(timeout_ms, loop.quit)
+    loop.exec()
+
+
+def _applied_offset(fake_hardware):
+    """A Controller that has just applied a pointing offset."""
+    window, controller = _single_exposure_with_offset(fake_hardware)
+    controller.apply_pointing_offset()
+    _wait_for_offset_worker(controller)
+    _deliver_broadcasts(controller)
+    return window, controller
+
+
+def test_mark_centered_starts_disabled(qapp, fake_hardware):
+    window = MainWindow()
+    Controller(window)
+
+    assert not window.control_panel.single_mark_button.isEnabled(), \
+        '"Mark centered" should be disabled before any offset is applied'
+
+
+def test_mark_centered_needs_an_offset_from_this_gui(qapp, fake_hardware):
+    window = MainWindow()
+    controller = Controller(window)
+    fake_hardware['sim'].add_relative_offset(10., 0.)  # e.g. from the observer GUI
+    _deliver_broadcasts(controller)
+
+    assert not window.control_panel.single_mark_button.isEnabled(), \
+        '"Mark centered" should stay disabled without an offset applied from this GUI'
+
+
+def test_mark_centered_marks_the_target(qapp, fake_hardware):
+    window, controller = _applied_offset(fake_hardware)
+    sim = fake_hardware['sim']
+
+    window.control_panel.single_mark_button.click()
+    _wait_for_mark_worker(controller)
+    _deliver_broadcasts(controller)
+
+    assert sim.on_target_marks == 1, 'the click should mark the target centered (POCGDOT)'
+    assert controller.mark_worker is None, 'the worker should be cleared once finished'
+    assert not window.control_panel.single_mark_button.isEnabled(), \
+        '"Mark centered" should be disabled once the offset is marked'
+
+
+def test_a_failed_mark_is_reported(qapp, fake_hardware, monkeypatch):
+    window, controller = _applied_offset(fake_hardware)
+    fake_hardware['sim'].add_relative_offset(pointing.MAX_MARK_OFFSET + 10., 0.)  # drift
+    _deliver_broadcasts(controller)
+
+    controller.mark_centered()
+    _wait_for_mark_worker(controller)
+
+    assert 'Could not mark the target centered' in _log_text(window), \
+        'a refused mark should be reported'
+    assert fake_hardware['sim'].on_target_marks == 0, 'nothing should have been marked'
+
+
+def test_totals_returning_to_zero_disable_mark_centered(qapp, fake_hardware):
+    window, controller = _applied_offset(fake_hardware)
+    sim = fake_hardware['sim']
+
+    # A new target from another GUI clears the totals.
+    sim.keyword('nickelpoco', 'POCRARCT').value = 0.
+    sim.keyword('nickelpoco', 'POCDERET').value = 0.
+    _deliver_broadcasts(controller)
+    assert not window.control_panel.single_mark_button.isEnabled(), \
+        '"Mark centered" should be disabled once the totals are zero'
+
+    sim.add_relative_offset(5., 0.)  # e.g. an observer-GUI offset afterward
+    _deliver_broadcasts(controller)
+    assert not window.control_panel.single_mark_button.isEnabled(), \
+        'the cleared offset should be forgotten, so a later offset elsewhere does not enable it'
+
+
+def test_slewing_disables_mark_centered(qapp, fake_hardware):
+    window, controller = _applied_offset(fake_hardware)
+
+    controller.move_to_target('05:30:00', '+20:15:00')
+    _wait_for_slew_worker(controller)
+    _deliver_broadcasts(controller)
+
+    assert not window.control_panel.single_mark_button.isEnabled(), \
+        'a slew should disable "Mark centered"'
+
+
+def test_mark_centered_is_a_noop_while_something_is_running(qapp, fake_hardware):
+    window, controller = _applied_offset(fake_hardware)
+    controller.slew_worker = types.SimpleNamespace()  # pretend a slew is running
+
+    controller.mark_centered()
+
+    assert controller.mark_worker is None, 'a mark request should be ignored while busy'
+    assert fake_hardware['sim'].on_target_marks == 0, 'nothing should be marked'
+    controller.slew_worker = None
 
 
 def test_a_failed_pointing_offset_is_reported_and_cleared(qapp, fake_hardware):
     window, controller = _single_exposure_with_offset(fake_hardware)
-    fake_hardware['sim'].guider_move_succeeds = False
+    fake_hardware['sim'].relative_move_succeeds = False
 
     controller.apply_pointing_offset()
     _wait_for_offset_worker(controller)
@@ -1495,7 +1911,7 @@ def test_pointing_offset_is_a_noop_while_something_is_running(qapp, fake_hardwar
     controller.apply_pointing_offset()
 
     assert controller.offset_worker is None, 'an offset request should be ignored while busy'
-    assert fake_hardware['sim'].guider_offsets == [], 'the telescope should never be offset'
+    assert fake_hardware['sim'].relative_moves == [], 'the telescope should never be offset'
     controller.slew_worker = None
 
 
@@ -1523,7 +1939,6 @@ def test_a_new_sequence_clears_the_pending_offset(qapp, fake_hardware, focus_swe
 
 
 def test_pointing_offset_without_ktl_reports_clear_failure(qapp):
-    from nickel_focus import pointing
     window = MainWindow()
     controller = Controller(window)
     controller.pointing_offset = pointing.PointingOffset((1., 2.), (3., 4.), 1., 2.)
@@ -1636,6 +2051,7 @@ def test_replay_starts_with_the_first_star(qapp, three_star_sweep):
 
 def test_a_adds_a_star_and_refits(qapp, three_star_sweep):
     window, controller = _three_star_replay(three_star_sweep)
+    before = window.control_panel.single_focus_spin.value()
 
     window.image_panel.starAdded.emit(70., 40.)
 
@@ -1645,8 +2061,8 @@ def test_a_adds_a_star_and_refits(qapp, three_star_sweep):
     assert 'Added the star at' in text and 'matched in 5 of 5 exposures' in text, \
         'the added star should be logged'
     assert 'Refit 10 points from 2 star(s): best focus' in text, 'the refit should be logged'
-    assert window.control_panel.single_focus_spin.value() == pytest.approx(350, abs=2), \
-        "the refit's best focus should become the Single tab's default"
+    assert window.control_panel.single_focus_spin.value() == before, \
+        "a refit should not change the Single tab's focus value"
 
 
 def test_a_on_a_selected_star_matches_it_again(qapp, three_star_sweep):
@@ -1733,7 +2149,6 @@ def test_a_and_d_are_ignored_while_something_runs(qapp, three_star_sweep):
 
 
 def test_a_and_d_on_a_single_exposure_update_its_mean_fwhm(qapp, fake_hardware):
-    from nickel_focus.tests.conftest import three_star_frame
     fake_hardware['sim'].make_frame = three_star_frame
     window = MainWindow()
     controller = Controller(window)
@@ -1743,14 +2158,13 @@ def test_a_and_d_on_a_single_exposure_update_its_mean_fwhm(qapp, fake_hardware):
     one_star = label.text()
 
     window.image_panel.starAdded.emit(70., 40.)
-    sel = controller._single_selection
+    sel = controller._selection
     mean = sel.mean_fwhm(0)
     arcsec = focus.fwhm_arcsec(mean, sel.results[0].binning)
     assert len(sel.stars_in(0)) == 2, 'setup: the second star should have been added'
     assert label.text() == f'FWHM: {mean:.2f} (pix); {arcsec:.2f} (arcsec)', \
         'the Single tab should show the mean FWHM of the selected stars'
-    assert _curve_points(window) == [], 'a Single exposure should never appear on the curve'
-    assert 'Refit' not in _log_text(window), 'a Single exposure should not be refit'
+    assert len(_curve_points(window)) == 2, 'both stars\' points should be on the curve'
 
     window.image_panel.starRemoved.emit(70., 40.)
     assert label.text() == one_star, 'removing the star should restore the one-star FWHM'
@@ -1795,3 +2209,350 @@ def test_curve_limits_are_recalculated_when_remeasured(qapp, three_star_sweep):
     assert _flat(window.curve_panel._fixed_limits) \
         == pytest.approx(_flat(controller._selection.plot_limits())), \
         'a new sequence should recalculate the limits'
+
+
+# -- one dataset: single exposures, clearing ---------------------------------------
+
+def _single(controller, focus_value):
+    controller.take_single_exposure(focus_value)
+    _wait_for_focus_worker(controller)
+
+
+def test_a_single_exposure_joins_a_finished_sequence(qapp, fake_hardware):
+    window = MainWindow()
+    controller = Controller(window)
+    _run_grid(controller, window)
+    grid = controller.focus_sequence
+    panel = window.control_panel
+    best = panel.single_focus_spin.value()
+    panel.single_focus_spin.setValue(best + 7)
+
+    _single(controller, best + 7)
+
+    assert controller.focus_sequence is grid, 'the single exposure should join the Grid data'
+    assert len(grid.exposures) == 4, 'the Grid data should now hold four exposures'
+    assert len(_curve_points(window)) == 4, 'the new point should be plotted'
+    assert 'Refit 4 points' in _log_text(window), 'the data should be refit with the new point'
+    assert panel.single_focus_spin.value() == best + 7, \
+        'a refit after a single exposure should not overwrite the focus value'
+    assert window.image_panel.current_result.focus_value == best + 7, \
+        'the single exposure should be displayed'
+
+
+def test_single_exposures_alone_fit_from_the_third_point(qapp, fake_hardware, caplog):
+    window = MainWindow()
+    controller = Controller(window)
+
+    with caplog.at_level(logging.INFO, logger='nickel_focus'):
+        _single(controller, 340.)
+        _single(controller, 350.)
+        assert not any(r.levelname == 'WARNING' for r in caplog.records), \
+            'too few points after a single exposure should not be a warning'
+        assert '2 point(s) on the focus curve; a fit needs at least 3.' in _log_text(window), \
+            'too few points should be noted'
+        _single(controller, 360.)
+
+    assert isinstance(controller.focus_sequence, focus.ManualFocusSequence), \
+        'single exposures alone should make a dataset of their own'
+    assert len(controller.focus_sequence.exposures) == 3, 'all three should be in the dataset'
+    assert 'Refit 3 points' in _log_text(window), 'the third point should give a fit'
+    assert window.curve_panel._fixed_limits is not None, \
+        'the curve limits should be fixed to include the new point'
+
+
+def test_a_single_exposure_is_shown_while_an_earlier_one_is_displayed(qapp, fake_hardware):
+    window = MainWindow()
+    controller = Controller(window)
+    _run_grid(controller, window)
+    combo = window.image_panel.exposure_combo
+    combo.setCurrentIndex(0)  # browse to an earlier exposure
+
+    _single(controller, 362.)
+
+    assert window.image_panel.current_result.focus_value == 362., \
+        'a single exposure should be displayed whatever was displayed before'
+
+
+def test_move_to_target_clears_when_the_next_image_arrives(qapp, fake_hardware):
+    window = MainWindow()
+    controller = Controller(window)
+    _single(controller, 340.)
+    _single(controller, 345.)
+
+    controller.move_to_target('05:30:00', '+20:15:00')
+    _wait_for_slew_worker(controller)
+
+    assert len(window.image_panel._results) == 2, 'the old images should stay until the next one'
+    assert 'will be cleared when the next image is taken' in _log_text(window), \
+        'the queued clear should be logged'
+    _single(controller, 350.)
+    assert len(window.image_panel._results) == 1, 'the next image should start a new set'
+    assert len(controller.focus_sequence.exposures) == 1, 'the dataset should be new'
+    assert 'Cleared the images and measurements (the telescope has moved (Move to Target))' \
+        in _log_text(window), 'the clear should be logged with its reason'
+
+
+def test_a_failed_offset_still_clears_when_the_next_image_arrives(qapp, fake_hardware):
+    window, controller = _single_exposure_with_offset(fake_hardware)
+    fake_hardware['sim'].relative_move_succeeds = False
+
+    controller.apply_pointing_offset()
+    _wait_for_offset_worker(controller)
+    _single(controller, 345.)
+
+    assert len(window.image_panel._results) == 1, \
+        'an offset, even a failed one, should clear the images when the next one arrives'
+    assert 'the telescope has moved (pointing offset)' in _log_text(window), \
+        'the clear should give the offset as its reason'
+
+
+def test_a_different_binning_starts_a_new_dataset(qapp, fake_hardware):
+    window = MainWindow()
+    controller = Controller(window)
+    window.control_panel.tabs.setCurrentWidget(window.control_panel.single_tab)
+    _single(controller, 340.)
+    first = controller.focus_sequence
+
+    window.control_panel.set_exposure_config({'binning': '2,2'})
+    _single(controller, 345.)
+
+    assert controller.focus_sequence is not first, 'a different binning should start a new set'
+    assert len(window.image_panel._results) == 1, 'only the new exposure should remain'
+    assert "binning (2x2) differs from the earlier exposures' (1x1)" in _log_text(window), \
+        'the reason should be logged'
+
+
+def test_a_single_exposure_does_not_join_a_replay(qapp, focus_sweep, fake_hardware):
+    window, controller = _make_controller(focus_sweep)
+    controller.start_focus_sequence()
+    _wait_for_focus_worker(controller)
+
+    _single(controller, 345.)
+
+    assert isinstance(controller.focus_sequence, focus.ManualFocusSequence), \
+        'a single exposure after a Replay should start a new set'
+    assert len(window.image_panel._results) == 1, 'the replayed exposures should be cleared'
+
+
+def test_clear_drops_the_data_but_keeps_the_marked_source(qapp, fake_hardware):
+    window, controller = _single_exposure_with_offset(fake_hardware)
+    controller.set_method((50., 50.))
+    panel = window.control_panel
+    assert controller.pointing_offset is not None, 'setup: an offset should be pending'
+
+    panel.single_clear_button.click()
+
+    assert controller.focus_sequence is None and controller._selection is None, \
+        'Clear should drop the dataset'
+    assert window.image_panel._results == [], 'Clear should empty the image panel'
+    assert _curve_points(window) == [], 'Clear should empty the focus curve'
+    assert controller.pointing_offset is None, 'Clear should drop the pending offset'
+    assert panel.single_fwhm_label.text() == 'FWHM: — (pix); — (arcsec)', \
+        'Clear should reset the FWHM readout'
+    assert controller.method == (50., 50.), 'Clear should keep the marked source'
+    assert 'Cleared the images and measurements (Clear pressed)' in _log_text(window), \
+        'Clear should be logged'
+
+
+def test_clear_is_ignored_while_something_runs(qapp, fake_hardware):
+    window = MainWindow()
+    controller = Controller(window)
+    _single(controller, 340.)
+    controller.slew_worker = types.SimpleNamespace()  # pretend a slew is running
+
+    controller.clear()
+
+    assert len(window.image_panel._results) == 1, 'Clear should do nothing while busy'
+    controller.slew_worker = None
+
+
+def test_clear_cancels_a_queued_clear(qapp, fake_hardware):
+    window = MainWindow()
+    controller = Controller(window)
+    _single(controller, 340.)
+    controller._queue_clear('Move to Target')
+
+    controller.clear()
+    _single(controller, 345.)
+    _single(controller, 350.)
+
+    assert len(controller.focus_sequence.exposures) == 2, \
+        'after Clear, single exposures should accumulate again'
+
+
+def test_single_fwhm_follows_the_displayed_exposure(qapp, fake_hardware):
+    window = MainWindow()
+    controller = Controller(window)
+    _run_grid(controller, window)
+    label = window.control_panel.single_fwhm_label
+    combo = window.image_panel.exposure_combo
+
+    for index in range(combo.count()):
+        combo.setCurrentIndex(index)
+        result = window.image_panel.current_result
+        expected = (f'FWHM: {result.fwhm:.2f} (pix); '
+                    f'{focus.fwhm_arcsec(result.fwhm, result.binning):.2f} (arcsec)')
+        assert label.text() == expected, \
+            f'the FWHM readout should describe exposure {index}, the one displayed'
+
+
+def test_adding_a_star_does_not_change_the_focus_value(qapp, three_star_sweep):
+    window, controller = _three_star_replay(three_star_sweep)
+    panel = window.control_panel
+    panel.single_focus_spin.setValue(333)
+
+    window.image_panel.starAdded.emit(70., 40.)
+
+    assert 'Refit' in _log_text(window), 'setup: adding a star should refit'
+    assert panel.single_focus_spin.value() == 333, \
+        'a refit after adding a star should not overwrite the focus value'
+
+
+# -- entry boxes ----------------------------------------------------------------------
+
+def test_a_refused_button_is_logged_and_does_nothing(qapp, fake_hardware, caplog):
+    window = MainWindow()
+    controller = Controller(window)
+    panel = window.control_panel
+    panel.tabs.setCurrentWidget(panel.single_tab)
+    type_text(panel.single_focus_spin, '360')
+
+    with caplog.at_level(logging.INFO, logger='nickel_focus'):
+        panel.single_acquire_button.click()
+
+    assert controller.focus_worker is None, 'no exposure should be taken'
+    assert fake_hardware['sim'].exposure_count == 0, 'the camera should not be used'
+    assert any(r.levelname == 'WARNING' and '"Set focus to" has an edit' in r.getMessage()
+               for r in caplog.records), 'the refusal should be logged as a warning'
+
+
+def test_accepting_the_focus_does_not_move_it(qapp, fake_hardware):
+    window = MainWindow()
+    controller = Controller(window)  # noqa: F841 (kept alive, with its connections)
+    panel = window.control_panel
+    sim = fake_hardware['sim']
+
+    type_and_enter(panel.single_focus_spin, '360')
+
+    assert panel.single_focus_spin.committed_value() == 360, 'setup: the value should be accepted'
+    assert sim.keyword('nickelpoco', 'POCSECPD').writes == [], \
+        'accepting a focus value should not move the focus'
+
+
+def test_an_invalid_coordinate_is_logged(qapp, fake_hardware, caplog):
+    window = MainWindow()
+    controller = Controller(window)  # noqa: F841 (kept alive, with its connections)
+
+    with caplog.at_level(logging.INFO, logger='nickel_focus'):
+        type_and_enter(window.control_panel.slew_target_dec_edit, 'north')
+
+    assert any(r.levelname == 'WARNING' and 'Dec "north" is not valid' in r.getMessage()
+               for r in caplog.records), 'an invalid value should be logged as a warning'
+
+
+# -- finding charts -------------------------------------------------------------------
+
+def _wait_for_chart_worker(controller, timeout_ms=5000):
+    worker = controller.chart_worker
+    if worker is None:
+        return
+    loop = QtCore.QEventLoop()
+    worker.finished.connect(loop.quit)
+    QtCore.QTimer.singleShot(timeout_ms, loop.quit)
+    loop.exec()
+
+
+@pytest.fixture
+def fake_skyview(monkeypatch):
+    """Replace the chart download with a synthetic chart, recording its calls."""
+    calls = []
+
+    def fetch(target, name=None):
+        calls.append((target, name))
+        hdu = survey_hdu(target, pixels=120, scale_arcsec=9.)
+        return FindingChart(target=target, name=name, data=hdu.data[::-1].astype(float),
+                            wcs=WCS(hdu.header), survey='DSS')
+
+    monkeypatch.setattr(finding_chart_worker, 'fetch_finding_chart', fetch)
+    return calls
+
+
+def test_get_finding_chart_shows_it(qapp, fake_hardware, fake_skyview):
+    window = MainWindow()
+    controller = Controller(window)
+    panel = window.control_panel
+    panel.show_nearest_target('22:29:10.10', '+26:45:47.8', 'Pointing22')
+
+    panel.slew_chart_button.click()
+    assert panel.slew_chart_button.text() == 'Getting finding chart ...', \
+        'the button should say the chart is being retrieved'
+    _wait_for_chart_worker(controller)
+
+    target, name = fake_skyview[0]
+    assert target.separation(SkyCoord('22:29:10.10', '+26:45:47.8',
+                                      unit=('hourangle', 'deg'))).arcsec < 0.01, \
+        "the chart should be centered on the Slew tab's target"
+    assert name == 'Pointing22', "the chart should be named after the Slew tab's target"
+    assert window.image_panel.showing_finding_chart, 'the chart should be displayed'
+    assert window.image_panel.exposure_combo.itemText(0) == 'Finding chart: Pointing22', \
+        'the chart should be listed as the finding chart'
+    assert 'the box marks the CCD field (5.7′)' in _log_text(window), 'the chart should be described'
+    assert panel.slew_chart_button.text() == 'Get Finding Chart', 'the label should be restored'
+    assert controller.chart_worker is None and panel.slew_move_button.isEnabled(), \
+        'the controls should be released once the chart arrives'
+
+
+def test_a_failed_finding_chart_is_reported(qapp, fake_hardware, monkeypatch):
+    def unreachable(target, name=None):
+        raise ConnectionError('SkyView could not be reached')
+
+    monkeypatch.setattr(finding_chart_worker, 'fetch_finding_chart', unreachable)
+    window = MainWindow()
+    controller = Controller(window)
+    panel = window.control_panel
+    panel.show_nearest_target('22:29:10.10', '+26:45:47.8', 'Pointing22')
+
+    panel.slew_chart_button.click()
+    _wait_for_chart_worker(controller)
+
+    assert 'Could not get the finding chart: SkyView could not be reached' in _log_text(window), \
+        'the failure should be reported'
+    assert not window.image_panel.showing_finding_chart, 'there should be no chart'
+    assert panel.slew_chart_button.text() == 'Get Finding Chart', 'the label should be restored'
+    assert controller.chart_worker is None, 'the worker should be released'
+
+
+def test_a_finding_chart_needs_a_target(qapp, fake_hardware, fake_skyview):
+    window = MainWindow()
+    controller = Controller(window)
+
+    controller.get_finding_chart('', '')
+
+    assert controller.chart_worker is None and fake_skyview == [], 'nothing should be retrieved'
+    assert 'enter the target RA and Dec first' in _log_text(window), 'the reason should be logged'
+
+
+def test_a_finding_chart_waits_for_other_actions(qapp, fake_hardware, fake_skyview):
+    window = MainWindow()
+    controller = Controller(window)
+    controller.slew_worker = types.SimpleNamespace()  # pretend a slew is running
+
+    controller.get_finding_chart('22:29:10.10', '+26:45:47.8')
+
+    assert controller.chart_worker is None and fake_skyview == [], \
+        'no chart should be retrieved while something else runs'
+    controller.slew_worker = None
+
+
+def test_the_finding_chart_survives_clearing(qapp, fake_hardware, fake_skyview):
+    window = MainWindow()
+    controller = Controller(window)
+    controller.get_finding_chart('22:29:10.10', '+26:45:47.8')
+    _wait_for_chart_worker(controller)
+    controller.take_single_exposure(345.)
+    _wait_for_focus_worker(controller)
+
+    controller.clear()
+
+    assert window.image_panel.finding_chart is not None, 'clearing should keep the chart'
+    assert window.image_panel.exposure_combo.count() == 1, 'only the chart should remain listed'

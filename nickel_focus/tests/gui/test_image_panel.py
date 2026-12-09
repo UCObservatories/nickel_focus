@@ -1,13 +1,23 @@
 """Tests for :mod:`gui.views.image_panel`."""
 import dataclasses
+import types
 
 import pytest
+from astropy.coordinates import SkyCoord
+from astropy.io import fits
+from astropy.wcs import WCS
 from matplotlib.backend_bases import KeyEvent, MouseEvent
 from matplotlib.colors import to_rgba
+import numpy as np
 
 from nickel_focus import focus
+from nickel_focus.finding_chart import FindingChart
+from nickel_focus import pointing
 from nickel_focus.gui.qt import QtCore, QtGui, QtWidgets
-from nickel_focus.gui.views.image_panel import ElidingComboBox, ImagePanel
+from nickel_focus.gui.views.image_panel import (
+    CROSSHAIR_SIZE, ElidingComboBox, ImagePanel, crosshair_cursor
+)
+from nickel_focus.tests.conftest import gaussian_frame, survey_hdu
 
 
 def _step_results(focus_sweep):
@@ -49,6 +59,36 @@ def test_manual_selection_is_not_disrupted_by_new_results(qapp, focus_sweep):
     assert panel._current is results[0], \
         'adding a new result should not disrupt a manually-selected older entry'
     assert results[3] in panel._results, 'the new result should still be listed in the dropdown'
+
+
+def test_add_result_with_show_displays_it_regardless(qapp, focus_sweep):
+    results = _step_results(focus_sweep)
+    panel = ImagePanel()
+    for result in results[:3]:
+        panel.add_result(result)
+    panel.exposure_combo.setCurrentIndex(0)  # browse to an earlier exposure
+
+    panel.add_result(results[3], show=True)
+
+    assert panel.current_result is results[3], \
+        'an exposure added with show=True should be displayed whatever was shown'
+    assert panel.exposure_combo.currentText() == panel.exposure_label(results[3]), \
+        'the drop-down should select it too'
+
+
+def test_displayed_result_changes_are_announced(qapp, focus_sweep):
+    results = _step_results(focus_sweep)
+    panel = ImagePanel()
+    shown = []
+    panel.displayedResultChanged.connect(shown.append)
+
+    panel.add_result(results[0])
+    panel.add_result(results[1])
+    panel.exposure_combo.setCurrentIndex(0)
+    panel.reset()
+
+    assert shown == [results[0], results[1], results[0], None], \
+        'each new display, drop-down pick, and reset should be announced'
 
 
 def test_m_key_emits_signal_only_when_selection_enabled(qapp, focus_sweep):
@@ -417,7 +457,6 @@ def test_image_is_shown_north_up(qapp, focus_sweep):
 
 
 def test_results_keep_the_raw_frame(qapp, focus_sweep):
-    from astropy.io import fits
     result = _step_results(focus_sweep)[0]
     with fits.open(result.exposure) as hdu:
         expected = hdu[0].data.astype(float)
@@ -517,9 +556,6 @@ def test_readout_without_raw_data_shows_only_the_pixel(qapp, focus_sweep):
 
 def test_raw_frame_keeps_the_files_16_bit_type(qapp, tmp_path):
     # Like the camera's files: 16-bit unsigned integers (stored with BZERO).
-    import numpy as np
-    from astropy.io import fits
-    from nickel_focus.tests.conftest import gaussian_frame
     data = np.round(gaussian_frame(3.0)).astype(np.uint16)
     path = tmp_path / 'n1000.fits'
     fits.writeto(path, data)
@@ -537,7 +573,6 @@ def test_raw_frame_keeps_the_files_16_bit_type(qapp, tmp_path):
 # -- Pointing offset ------------------------------------------------------------
 
 def _pointing_offset_for(result, star=(10., 12.)):
-    from nickel_focus import pointing
     return pointing.pointing_offset(star, result.frame.shape, 1, exposure=result.exposure)
 
 
@@ -678,7 +713,6 @@ def test_a_and_d_keys_emit_only_when_selection_enabled(qapp, focus_sweep, key, s
 
 
 def _box(centroid, fwhm=3., is_outlier=False):
-    import types
     return types.SimpleNamespace(centroid=centroid, fwhm=fwhm, is_outlier=is_outlier)
 
 
@@ -719,3 +753,260 @@ def test_an_exposure_without_selected_stars_boxes_its_own_source(qapp, focus_swe
     width = panel.ax.patches[0].get_width()
     assert (x + width / 2, y + width / 2) == pytest.approx(results[0].centroid), \
         'the box should be on its own measured source'
+
+
+# -- whether the keys work: frame, pointer, and focus on hover --------------------------
+
+class _PendingBox(QtWidgets.QLineEdit):
+    """An entry box with an edit that hasn't been accepted (see FocusControlPanel)."""
+
+    def is_pending(self):
+        return True
+
+
+def _shown_panel(qapp, other=None):
+    """An ImagePanel in a shown, active window, with ``other`` beside it."""
+    window = QtWidgets.QWidget()
+    layout = QtWidgets.QHBoxLayout(window)
+    panel = ImagePanel()
+    layout.addWidget(panel)
+    if other is not None:
+        layout.addWidget(other)
+    window.show()
+    window.activateWindow()
+    qapp.processEvents()
+    return window, panel
+
+
+def _hover(qapp, panel):
+    """Send the canvas the event the pointer entering it would."""
+    inside = QtCore.QPointF(10., 10.)
+    event = QtGui.QEnterEvent(inside, inside, panel.canvas.mapToGlobal(inside))
+    QtWidgets.QApplication.sendEvent(panel.canvas, event)
+    qapp.processEvents()
+
+
+def _shows(panel, state):
+    color = ImagePanel.KEY_BORDER_COLORS[state]
+    return panel.key_state() == state and color in panel.canvas_frame.styleSheet()
+
+
+def test_keys_start_inactive(qapp):
+    panel = ImagePanel()
+
+    assert _shows(panel, 'inactive'), 'without the keyboard, the image should have no frame'
+    assert panel.canvas.cursor().shape() == QtCore.Qt.CursorShape.ArrowCursor, \
+        'without the keyboard, the pointer should be an arrow'
+
+
+def test_hovering_gives_the_image_the_keyboard(qapp):
+    other = QtWidgets.QLineEdit()
+    window, panel = _shown_panel(qapp, other)
+    panel.set_selection_enabled(True)
+    other.setFocus()
+    qapp.processEvents()
+    assert _shows(panel, 'inactive'), 'setup: the keys should go to the other box'
+
+    _hover(qapp, panel)
+
+    assert panel.canvas.hasFocus(), 'entering the image should give it the keyboard'
+    assert _shows(panel, 'active'), 'with every key working, the frame should be light blue'
+    cursor = panel.canvas.cursor()
+    assert cursor.shape() == QtCore.Qt.CursorShape.BitmapCursor \
+        and cursor.hotSpot() == QtCore.QPoint(CROSSHAIR_SIZE // 2, CROSSHAIR_SIZE // 2), \
+        'with every key working, the pointer should be the red crosshair, pointing at its center'
+
+    other.setFocus()
+    qapp.processEvents()
+    assert _shows(panel, 'inactive'), 'losing the keyboard should remove the frame'
+    assert panel.canvas.cursor().shape() == QtCore.Qt.CursorShape.ArrowCursor, \
+        'losing the keyboard should restore the arrow'
+    window.close()
+
+
+def test_hovering_does_not_take_the_keyboard_from_a_pending_edit(qapp):
+    box = _PendingBox()
+    window, panel = _shown_panel(qapp, box)
+    box.setFocus()
+    qapp.processEvents()
+
+    _hover(qapp, panel)
+
+    assert box.hasFocus(), 'a box with an edit not yet accepted should keep the keyboard'
+    assert _shows(panel, 'inactive'), 'the frame should show the keys go elsewhere'
+    window.close()
+
+
+def test_the_frame_is_gray_while_something_runs(qapp):
+    window, panel = _shown_panel(qapp)
+    panel.set_selection_enabled(True)
+    _hover(qapp, panel)
+
+    panel.set_selection_enabled(False)
+
+    assert _shows(panel, 'busy'), "while only 'r' works, the frame should be gray"
+    assert panel.canvas.cursor().shape() == QtCore.Qt.CursorShape.ArrowCursor, \
+        'while the star keys are ignored, the pointer should be an arrow'
+    panel.set_selection_enabled(True)
+    assert _shows(panel, 'active'), 'once nothing runs, the frame should be light blue again'
+    window.close()
+
+
+@pytest.mark.parametrize('ratio', [1., 2.])
+def test_the_crosshair_is_opaque_red_and_centered_on_its_hot_spot(qapp, ratio):
+    cursor = crosshair_cursor(ratio)
+    image = cursor.pixmap().toImage()
+    scale = int(ratio)
+    hot = cursor.hotSpot()
+
+    assert image.width() == CROSSHAIR_SIZE * scale, \
+        'the image should be drawn at the display\'s pixel ratio (pixel for pixel at 1, so a ' \
+        'display that doesn\'t scale cursors shows it at its intended size)'
+    assert (hot.x(), hot.y()) == (CROSSHAIR_SIZE // 2, CROSSHAIR_SIZE // 2), \
+        'the hot spot should be the center pixel'
+
+    def color(x, y):
+        """The color at logical pixel (x, y)."""
+        return image.pixelColor(x * scale, y * scale)
+
+    for x, y in ((1, hot.y()), (1, hot.y() + 1), (hot.x(), 1), (hot.x() + 1, 1)):
+        arm = color(x, y)
+        assert (arm.red(), arm.green(), arm.blue(), arm.alpha()) == (255, 0, 0, 255), \
+            'the arms should be pure, fully opaque red, through the hot spot'
+    drawn = [image.pixelColor(x, y).alpha() for x in range(image.width())
+             for y in range(image.height())]
+    assert set(drawn) == {0, 255}, 'every pixel should be either fully opaque or empty'
+    assert color(1, hot.y() - 1).alpha() == 0 and color(1, hot.y() + 2).alpha() == 0, \
+        'the lines should be two pixels thick'
+    assert color(hot.x(), hot.y()).alpha() == 0 and color(hot.x() + 2, hot.y()).alpha() == 0, \
+        'the pixel pointed at, and the gap around it, should not be hidden'
+    assert color(1, 1).alpha() == 0, 'only the crosshair should be drawn'
+
+
+def test_the_readout_clears_the_crosshair(qapp):
+    assert ImagePanel.READOUT_OFFSET > CROSSHAIR_SIZE // 2, \
+        "the readout's corner should be beyond the crosshair's arms, off its center"
+
+
+# -- the finding chart ---------------------------------------------------------------
+
+CHART_TARGET = SkyCoord('22:29:10.103', '+26:45:47.78', unit=('hourangle', 'deg'))
+
+
+def _finding_chart(name='Pointing22'):
+    """A small synthetic finding chart (120 pixels of 9 arcsec: 18 arcmin)."""
+    hdu = survey_hdu(CHART_TARGET, pixels=120, scale_arcsec=9.)
+    return FindingChart(target=CHART_TARGET, name=name, data=hdu.data[::-1].astype(float),
+                        wcs=WCS(hdu.header), survey='DSS')
+
+
+def _combo_texts(panel):
+    return [panel.exposure_combo.itemText(i) for i in range(panel.exposure_combo.count())]
+
+
+def test_the_finding_chart_is_listed_first_and_shown(qapp, focus_sweep):
+    results = _step_results(focus_sweep)
+    panel = ImagePanel()
+    shown = []
+    panel.displayedResultChanged.connect(shown.append)
+    panel.add_result(results[0])
+
+    panel.set_finding_chart(_finding_chart())
+
+    assert _combo_texts(panel)[0] == 'Finding chart: Pointing22', \
+        'the chart should be the first entry, labeled as the finding chart'
+    assert panel.showing_finding_chart and panel.current_result is None, \
+        'the chart should be displayed, and no exposure'
+    assert shown[-1] is None, 'displaying the chart should announce that no exposure is shown'
+    box = [p for p in panel.ax.patches if p.get_edgecolor()[:3] == (0., 1., 0.)]
+    assert len(box) == 1, 'the CCD field should be boxed on the chart'
+    x, y, size = panel.finding_chart.ccd_box()
+    assert box[0].get_width() == pytest.approx(size) and box[0].get_xy() == (
+        pytest.approx(x - size / 2), pytest.approx(y - size / 2)), \
+        'the box should be the CCD field, centered on the target'
+
+
+def test_switching_between_the_chart_and_exposures(qapp, focus_sweep):
+    results = _step_results(focus_sweep)
+    panel = ImagePanel()
+    for result in results[:2]:
+        panel.add_result(result)
+    panel.set_finding_chart(_finding_chart())
+
+    panel.exposure_combo.setCurrentIndex(2)
+    assert panel.current_result is results[1] and not panel.showing_finding_chart, \
+        'picking an exposure should show it, after the chart entry'
+    panel.exposure_combo.setCurrentIndex(0)
+    assert panel.showing_finding_chart, 'picking the chart entry should show the chart'
+
+    panel.add_result(results[2])
+    assert panel.showing_finding_chart, 'a new sequence step should not replace the chart'
+    panel.add_result(results[3], show=True)
+    assert panel.current_result is results[3], 'a single exposure should be shown over the chart'
+    assert _combo_texts(panel) == ['Finding chart: Pointing22'] + [
+        panel.exposure_label(r) for r in results[:4]], \
+        'the exposures should follow the chart entry, sorted by focus'
+
+    updated = dataclasses.replace(results[1], object_name='renamed')
+    panel.update_result(updated)
+    assert _combo_texts(panel)[2] == panel.exposure_label(updated), \
+        'updating an exposure should update its own entry, not the one before it'
+
+
+def test_the_finding_chart_survives_a_reset_and_is_replaced(qapp, focus_sweep):
+    results = _step_results(focus_sweep)
+    panel = ImagePanel()
+    panel.set_finding_chart(_finding_chart())
+    panel.add_result(results[0])
+
+    panel.reset()
+
+    assert _combo_texts(panel) == ['Finding chart: Pointing22'], \
+        'clearing the exposures should keep the chart'
+    assert panel.showing_finding_chart, 'the chart should stay displayed'
+    panel.set_finding_chart(_finding_chart('Focusing03'))
+    assert _combo_texts(panel) == ['Finding chart: Focusing03'], \
+        'a new chart should replace the old one'
+
+
+def test_the_chart_readout_gives_the_offset_to_the_target(qapp):
+    panel = ImagePanel()
+    chart = _finding_chart()
+    panel.set_finding_chart(chart)
+    x, y = chart.pixel(CHART_TARGET)
+
+    # 9 arcsec pixels: 10 pixels left (East) and 5 below (South) of the target.
+    text = panel.readout_text(x - 10, y + 5)
+
+    assert text == 'Offset by 90″ W, 45″ N', \
+        'the readout should give the offset, to the arcsecond, that brings the target to the center'
+    assert panel.readout_text(x, y) == 'Offset by 0″ E, 0″ N', \
+        'at the target, no offset should be needed'
+    assert panel.readout_text(-5., 3.) is None, 'off the chart there should be no readout'
+
+
+def test_star_keys_are_ignored_on_the_chart(qapp):
+    panel = ImagePanel()
+    panel.set_selection_enabled(True)
+    panel.set_finding_chart(_finding_chart())
+    emitted = []
+    for signal in (panel.sourceSelected, panel.starAdded, panel.starRemoved,
+                   panel.pointingStarSelected):
+        signal.connect(lambda x, y: emitted.append((x, y)))
+
+    for key in 'madp':
+        panel._on_key_press(types.SimpleNamespace(key=key, inaxes=panel.ax, xdata=50., ydata=50.))
+
+    assert emitted == [], "'m', 'a', 'd', and 'p' act on exposures, not the chart"
+
+
+def test_the_frame_is_gray_on_the_chart(qapp, focus_sweep):
+    window, panel = _shown_panel(qapp)
+    panel.set_selection_enabled(True)
+    panel.set_finding_chart(_finding_chart())
+    _hover(qapp, panel)
+
+    assert _shows(panel, 'busy'), "on the chart only 'r' works, so the frame should be gray"
+    panel.add_result(_step_results(focus_sweep)[0], show=True)
+    assert _shows(panel, 'active'), 'back on an exposure, every key should work again'
+    window.close()

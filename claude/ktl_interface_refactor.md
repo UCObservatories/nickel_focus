@@ -701,6 +701,8 @@ README maps each script to the items it covers.
   `GUIDER_OFFSET_IN_SERIES`, `GUIDER_OFFSET_SIGN`, `GUIDER_OFFSET_COS_DEC`,
   `GUIDER_MOVE_TIMEOUT`, `ON_TARGET_TIMEOUT` -- plus the value `POCGDOT`
   expects, and whether writing `POCGDIX` already waits for the move.
+  **Resolved 2026-12-02:** the guider path was dropped in favor of relative
+  moves and a mark (`claude/telescope_test_20261202.md`).
 
 ### 5.3 Possible later improvements
 

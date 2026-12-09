@@ -1,9 +1,12 @@
 """Tests for :mod:`photometry`."""
 import logging
 
+from astropy.io import fits
 import numpy as np
+import pytest
 
 from nickel_focus import photometry
+from nickel_focus.tests.conftest import gaussian_frame
 
 
 def _source_frame():
@@ -72,14 +75,12 @@ def test_evaluate_shape_warns_on_dissimilar_sigma(caplog):
 
 
 def test_find_sources_reports_an_image_with_no_sources():
-    import pytest
     blank = np.random.default_rng(0).normal(1000., 10., (100, 100))
     with pytest.raises(ValueError, match='No sources were detected'):
         photometry.find_sources(blank)
 
 
 def test_measurement_is_separate_from_selection(focus_sweep):
-    import pytest
     path = focus_sweep['files'][2]
     raw, bkg, src_data = photometry.measure_sources(path)
 
@@ -111,9 +112,6 @@ def test_image_quality_is_the_fwhm(tmp_path):
     # A Gaussian star of known FWHM: the moment width times 2.355 should
     # recover it (a little high, since the segment truncates no wings here
     # but noise adds some).
-    import pytest
-    from astropy.io import fits
-    from nickel_focus.tests.conftest import gaussian_frame
     path = tmp_path / 'star.fits'
     fits.writeto(path, gaussian_frame(4.0, amplitude=20000.))
 
@@ -129,7 +127,6 @@ def test_image_quality_is_the_fwhm(tmp_path):
 
 
 def test_moment2d_of_a_known_distribution():
-    import pytest
     x = np.array([0., 1., 2., 3.])
     y = np.array([0., 0., 2., 2.])
     z = np.array([1., 1., 1., 1.])

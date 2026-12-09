@@ -5,7 +5,6 @@ import argparse
 import datetime
 from pathlib import Path
 
-from IPython import embed
 
 from nickel_focus import log
 

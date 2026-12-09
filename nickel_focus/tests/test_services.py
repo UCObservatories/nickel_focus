@@ -7,6 +7,7 @@ import gc
 import logging
 import importlib.abc
 import importlib.util
+from pathlib import Path
 import sys
 
 import pytest
@@ -16,7 +17,7 @@ from nickel_focus import log
 from nickel_focus.services import base
 from nickel_focus.services import (
     DEFAULT_READ_TIMEOUT, KTLError, KTLReadOnlyError, KTLService, KTLTimeoutError,
-    KTLUnavailableError, NickelPoco, NSciCam, ktl_available, require,
+    KTLUnavailableError, KTLUnsupportedError, NickelPoco, NSciCam, ktl_available, require,
 )
 
 
@@ -77,8 +78,8 @@ def test_unknown_keyword_is_a_ktl_error(fake_telescope):
 
 
 @pytest.mark.parametrize('service, names', [
-    ('nickelpoco', ('POCSTOP', 'POCTRCK', 'POCOT', 'POCSECLK', 'POCSECPA', 'POCORAA',
-                    'POCODECA', 'POCHEART')),
+    ('nickelpoco', ('POCSTOP', 'POCTRCK', 'POCOT', 'POCSECLK', 'POCSECPA', 'POCRAA',
+                    'POCDECA', 'POCHEART')),
     ('nscicam', ('EXPSTATE', 'FITSFILE', 'EXPOSURE', 'AMPCONF', 'BINNING', 'DISP0CLK')),
 ])
 def test_services_monitor_and_prime_with_a_timeout(fake_hardware, service, names):
@@ -168,6 +169,18 @@ def test_pointing(fake_telescope):
 
     assert coo.ra.hour == pytest.approx(5.5), 'the RA should be read in hours'
     assert coo.dec.deg == pytest.approx(-30.25), 'the Dec should be read in degrees, with its sign'
+
+
+
+def test_observed_pointing(fake_telescope):
+    fake_telescope.keyword('nickelpoco', 'POCORAA').value = '05:31:30.00'
+    fake_telescope.keyword('nickelpoco', 'POCODECA').value = '-30:05:00.0'
+
+    coo = NickelPoco().observed_pointing()
+
+    assert coo.ra.hour == pytest.approx(5.525), 'the observed RA should be read from POCORAA'
+    assert coo.dec.deg == pytest.approx(-30.08333, abs=1e-5), \
+        'the observed Dec should be read from POCODECA, with its sign'
 
 
 # -- read-only services --------------------------------------------------------
@@ -268,6 +281,70 @@ def test_read_only_service_can_subscribe(fake_telescope):
     NickelPoco(read_only=True).subscribe(['POCOT'], lambda *args: received.append(args))
     assert received == [('nickelpoco', 'POCOT', '0')], 'subscribing only reads'
     assert fake_telescope.ktl.writes == [], 'subscribing should write nothing'
+
+
+# -- keywords that don't support an operation ----------------------------------
+
+def test_reading_a_write_only_keyword_raises_our_exception(fake_telescope):
+    # ktl raises NotImplementedError, not ktlError, before contacting the service.
+    with pytest.raises(KTLUnsupportedError, match='Cannot read nickelpoco.POCRARC') as info:
+        NickelPoco().read('POCRARC')
+    assert isinstance(info.value.__cause__, NotImplementedError), \
+        "ktl's exception should be chained, not lost"
+    assert issubclass(KTLUnsupportedError, KTLError), \
+        'callers catching KTLError should also catch KTLUnsupportedError'
+
+
+def test_writing_an_unwritable_keyword_raises_our_exception(fake_telescope):
+    fake_telescope.keyword('nickelpoco', 'POCRARCT').supports_writes = False
+
+    with pytest.raises(KTLUnsupportedError, match='Cannot write nickelpoco.POCRARCT'):
+        NickelPoco().write('POCRARCT', 0.)
+    assert fake_telescope.ktl.writes == [], 'nothing should have been written'
+
+
+def test_monitoring_a_keyword_with_no_broadcasts_or_reads_raises_our_exception(fake_telescope):
+    keyword = fake_telescope.keyword('nickelpoco', 'POCRARC')
+    keyword.supports_broadcasts = False
+
+    with pytest.raises(KTLUnsupportedError, match='Cannot monitor nickelpoco.POCRARC'):
+        NickelPoco().subscribe(['POCRARC'], lambda *args: None)
+    assert not keyword.monitored, 'the keyword should not be monitored'
+
+
+def test_subscribing_to_a_write_only_keyword_still_delivers_broadcasts(fake_telescope):
+    received = []
+    poco = NickelPoco()
+
+    with pytest.raises(KTLUnsupportedError, match='Cannot read nickelpoco.POCRARC'):
+        poco.subscribe(['POCRARC'], lambda *args: received.append(args))
+    assert received == [], 'a write-only keyword has no current value to deliver'
+    assert fake_telescope.keyword('nickelpoco', 'POCRARC').monitored, \
+        'the keyword should be monitored before the read fails'
+
+    fake_telescope.keyword('nickelpoco', 'POCRARC').value = 4.85e-5
+    assert received == [('nickelpoco', 'POCRARC', '4.85e-05')], \
+        'a broadcast of the write-only keyword should still be delivered'
+
+
+def test_tolerant_recorder_skips_write_only_keywords(fake_telescope):
+    # The telescope check scripts record keyword sets that include write-only
+    # command keywords; a tolerant Recorder must carry on past them.
+    path = Path(__file__).resolve().parents[2] / 'tools' / 'telescope' / '_common.py'
+    spec = importlib.util.spec_from_file_location('telescope_common', path)
+    common = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(common)
+
+    recorder = common.Recorder(
+        [(NickelPoco(read_only=True), ['POCOT', 'POCRARC', 'POCGDOT', 'POCRARCT'])],
+        echo=False, tolerant=True
+    )
+    assert recorder.keywords() == ['nickelpoco.POCOT', 'nickelpoco.POCRARCT'], \
+        'the readable keywords should be recorded, and the write-only ones skipped'
+
+    fake_telescope.keyword('nickelpoco', 'POCRARC').value = 4.85e-5
+    assert recorder.of('nickelpoco.POCRARC') != [], \
+        "a write-only keyword's broadcasts should still be recorded"
 
 
 # -- KTL's own log -------------------------------------------------------------

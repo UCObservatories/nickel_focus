@@ -1,10 +1,10 @@
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
+import re
 
 from astropy.io import fits
 from astropy.visualization import ImageNormalize, ZScaleInterval, LinearStretch
-from IPython import embed
 from matplotlib import pyplot, patches
 import numpy as np
 
@@ -453,6 +453,42 @@ def exposure_object_name(path):
     return None if value is None or str(value).strip() == '' else str(value).strip()
 
 
+OBJECT_FOCUS = re.compile(r'focus=\s*([-+]?\d+(?:\.\d*)?)\s*$')
+"""
+The focus value at the end of an exposure's ``OBJECT``, as
+:meth:`FocusSequence.exposure_object` writes it (e.g.
+``'Focusing03: focus=345.0'``).
+"""
+
+
+def object_focus(object_name):
+    """
+    The focus value recorded at the end of an object name (see
+    :data:`OBJECT_FOCUS`), or None if it has none.
+
+    Parameters
+    ----------
+    object_name : :obj:`str` or None
+        The object name, e.g. ``'Focusing03: focus=345.0'``.
+
+    Returns
+    -------
+    :obj:`float` or None
+    """
+    if object_name is None:
+        return None
+    match = OBJECT_FOCUS.search(object_name)
+    return None if match is None else float(match.group(1))
+
+
+def exposure_focus(path):
+    """
+    The focus value recorded in a FITS file's ``OBJECT`` (see
+    :func:`object_focus`), or None if it has none or the file can't be read.
+    """
+    return object_focus(exposure_object_name(path))
+
+
 def exposure_binning(path):
     """
     An exposure's binning, from the scale of its "CCD pixel" WCS in the FITS
@@ -749,6 +785,39 @@ class FocusSequence:
             **measure_exposure(exposure_file, method=method),
         )
 
+    def add_result(self, result):
+        """
+        Add an exposure measured outside this sequence (e.g. a single
+        exposure, see :meth:`take_single_exposure`) to its collected data, as
+        though a step had taken it: its focus value, exposure, image quality,
+        binning, and centroid are appended, and ``step_iter`` advances.  A
+        later :meth:`reanalyze` remeasures it with the rest.
+
+        Parameters
+        ----------
+        result : :class:`StepResult`
+            The exposure's measurement.
+
+        Returns
+        -------
+        :class:`StepResult`
+            ``result``, with ``index`` set to its position in this sequence's
+            data and ``is_outlier`` recomputed against the centroids of the
+            exposures already collected that were measured (see
+            :meth:`FocusPlot.is_outlier`).
+        """
+        self.observed_focus.append(result.focus_value)
+        self.exposures.append(result.exposure)
+        self.img_quality.append(result.fwhm)
+        self.binnings.append(result.binning)
+        self.centroids.append(result.centroid)
+        self.step_iter += 1
+        measured = [c for c in self.centroids if c is not None]
+        return replace(
+            result, index=len(self.exposures) - 1,
+            is_outlier=result.measured and FocusPlot.is_outlier(measured),
+        )
+
     def execute(self, goto=True, method='brightest', plot=True, **exp_kwargs):
 
         if self._exposure is not None:
@@ -952,3 +1021,23 @@ class ArchiveFocusSequence(FocusSequence):
     def take_exposure(self):
         return self._exposures[self.step_iter]
 
+
+class ManualFocusSequence(FocusSequence):
+    """
+    A focus sequence made only of exposures taken one at a time (e.g. the
+    GUI's single exposures) and added with :meth:`FocusSequence.add_result`;
+    it never takes a step itself.  It has no hardware handles: the exposures
+    are taken elsewhere.
+    """
+
+    def __init__(self):
+        super().__init__()
+
+    @property
+    def expected_steps(self):
+        """None: the number of exposures isn't planned."""
+        return None
+
+    def continue_sequence(self):
+        """False: exposures are only ever added, never taken by :meth:`step`."""
+        return False

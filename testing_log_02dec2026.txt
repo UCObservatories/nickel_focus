@@ -1,0 +1,492 @@
+
+Start time: ~ 15:30
+
+---
+
+Step 0:
+
+Ran: kpython3 -m show_state
+Output: show_state-20261202-153023.log
+
+---
+
+Step 1:
+
+Tried: kpython3 -m guide_gui_test
+Produced: guide_gui_test-20261202-153246.log
+
+Got the error:
+
+NotImplementedError: Keyword 'nickelpoco.POCRARC' does not support reads
+
+The same error occurred when running `kpython3 -m watch_keywords --set motion`
+
+Implemented a fix and updated the code.
+
+---
+
+RESTARTING:
+
+Step 0:
+-------
+
+Ran: kpython3 -m show_state
+Output: show_state-20261202-155616.log
+
+- Turn movement and tracking on
+
+Ran: kpython3 -m show_state
+Output: show_state-20261202-155738.lo
+
+Step 1A:
+--------
+
+Ran: kpython3 -m guide_gui_test
+
+- There's still a stream of POCORAC and POCODECC keywords.
+
+- left idle for a while
+- Acquired Pointing20
+	- finished slew by ~270s
+
+- Offset Telescope 10" E
+	- finished by ~320s
+- Marked centered at about ~340s
+
+- Offset Telescope 10" W
+	- finished by ~375s
+- Marked centered at about ~391s
+
+- Offset Telescope 10" N
+	- finished by ~416s
+- Offset Telescope 10" N
+	- finished by ~435s
+
+- Moved back to target
+	- finished by ~462s
+
+- Offset 10"N, 10"E in quick succession
+	- should be ~ a second or less between when the commands were issued
+	- finished by ~523s
+
+- Current focus is 334.2
+	- Changed to 340
+	- finished by ~641s
+
+- Changed focus back to 334.0
+	- finished by ~692s
+
+- Stepped the focus using an "increase" button.
+	- finished by ~760s
+- Changed focus back to 334.0
+	- finished by ~800s
+- Turn tracking off and on
+	- about 10s between turning it off and back on again
+	- finished by ~850s
+
+- Let it idle again for about a minute before hitting Ctrl-c to kill the
+  process
+
+Log is guide_gui_test-20261202-155906.log.
+
+Step 1B:
+--------
+
+-- B1 --
+Started the key watcher
+
+Ran:
+
+$ kpython3 -m check_precession --ra 20:20:00 --dec +38:00:00 --go
+16:17:15.045  check_precession: --ra 20:20:00 --dec +38:00:00 --go
+16:17:15.045  Logging to /home/user/westfall/nickel_focus/tools/telescope/logs/check_precession-20261202-161715.log
+16:17:15.070  Connecting to nickelpoco: 0.025 s
+16:17:15.086  Telescope location: lat 37.3433 deg, lon -121.6349 deg
+16:17:15.453  Target 'given' at 2026-12-03T00:17:15.084:
+16:17:15.453    J2000                      RA 20:20:00.00  Dec +38:00:00.0
+16:17:15.454    apparent (true equinox)    RA 20:20:58.90  Dec +38:05:18.9
+16:17:15.454    J2000 to apparent: 12.8 arcmin
+16:17:15.454  Plan:
+16:17:15.454    1. Slew to 'given': its J2000 coordinates written to POCRAD/POCDECD, as the focus GUI does (slew_to).
+16:17:15.454    2. Compare the telescope position (POCORAA/POCODECA) with the J2000 and apparent coordinates.
+16:17:15.955  Slew: 0.501 s
+   [ERROR] - ValueError: Telescope is not ready to move to a new target!
+Traceback (most recent call last):
+  File "<frozen runpy>", line 198, in _run_module_as_main
+  File "<frozen runpy>", line 88, in _run_code
+  File "/home/user/westfall/nickel_focus/tools/telescope/check_precession.py", line 119, in <module>
+    main()
+  File "/home/user/westfall/nickel_focus/tools/telescope/check_precession.py", line 110, in main
+    _common.timed('Slew', telescope.slew_to, j2000.ra, j2000.dec)
+  File "/home/user/westfall/nickel_focus/tools/telescope/_common.py", line 86, in timed
+    return function(*args, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/user/westfall/nickel_focus/nickel_focus/slew.py", line 127, in slew_to
+    require(
+  File "/home/user/westfall/nickel_focus/nickel_focus/services/base.py", line 172, in require
+    raise ValueError(false_message)
+ValueError: Telescope is not ready to move to a new target!
+
+ - Tracking is on, but "Offset from Target"
+ - Marked Target as Centered
+
+ - Reran
+ - Slew complete by ~258s
+
+Log: watch_keywords-20261202-161614.log
+
+-- B2 --
+
+Started the key watcher
+ - Slew complete by ~49s.
+
+Log: watch_keywords-20261202-162309.log
+
+
+-- B3 --
+
+Started the key watcher
+
+Repeated the slew command
+- complete by ~20s
+
+Log: watch_keywords-20261202-162504.log
+
+-- B4 --
+
+Started the key watcher
+
+$ kpython3 -m check_precession --ra 20:20:00 --dec +38:00:00 --refactor b --go
+16:26:35.652  check_precession: --ra 20:20:00 --dec +38:00:00 --refactor b --go
+16:26:35.652  Logging to /home/user/westfall/nickel_focus/tools/telescope/logs/check_precession-20261202-162635.log
+16:26:35.678  Connecting to nickelpoco: 0.025 s
+16:26:35.736  Telescope location: lat 37.3433 deg, lon -121.6349 deg
+16:26:36.088  Target 'given' at 2026-12-03T00:26:35.693:
+16:26:36.088    J2000                      RA 20:20:00.00  Dec +38:00:00.0
+16:26:36.088    apparent (true equinox)    RA 20:20:58.90  Dec +38:05:18.9
+16:26:36.089    J2000 to apparent: 12.8 arcmin
+16:26:36.089  Plan:
+16:26:36.089    1. Slew to 'given': its J2000 coordinates written to POCNXRA/POCNXDEC (epoch 2000), then POCTOTA (slew_to_refactor_b).
+16:26:36.089    2. Compare the telescope position (POCORAA/POCODECA) with the J2000 and apparent coordinates.
+    [INFO] - Moving to RA=20:20:00.00, Dec=+38:00:00.00 (epoch 2000)
+16:26:41.403  Slew: 5.314 s
+   [ERROR] - ValueError: The telescope did not start moving within 5 s of nickelpoco.POCTOTA being written.  poco's target is RA=20:45:00.00, Dec=+35:00:00.00; requested RA=20:20:00.00, Dec=+38:00:00.00.
+Traceback (most recent call last):
+  File "<frozen runpy>", line 198, in _run_module_as_main
+  File "<frozen runpy>", line 88, in _run_code
+  File "/home/user/westfall/nickel_focus/tools/telescope/check_precession.py", line 119, in <module>
+    main()
+  File "/home/user/westfall/nickel_focus/tools/telescope/check_precession.py", line 108, in main
+    _common.timed('Slew', telescope.slew_to_refactor_b, j2000.ra, j2000.dec, name=name)
+  File "/home/user/westfall/nickel_focus/tools/telescope/_common.py", line 86, in timed
+    return function(*args, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/user/westfall/nickel_focus/nickel_focus/slew.py", line 221, in slew_to_refactor_b
+    self._slew(
+  File "/home/user/westfall/nickel_focus/nickel_focus/slew.py", line 294, in _slew
+    raise ValueError(
+ValueError: The telescope did not start moving within 5 s of nickelpoco.POCTOTA being written.  poco's target is RA=20:45:00.00, Dec=+35:00:00.00; requested RA=20:20:00.00, Dec=+38:00:00.00.
+
+Log: watch_keywords-20261202-162619.log
+
+-- B5 --
+
+Started the key watcher
+
+- Offset by 10" E
+	- finished by ~35s
+
+- Refactor b failed so I needed to acquire the target using the observer gui
+	- finished by ~110s
+
+- Offset by 10" E
+	- finished by ~133s
+
+- Ran the refactor a command
+	- finished by ~195s
+
+Log: watch_keywords-20261202-162814.log
+
+
+-- B6 --
+
+Started the key watcher
+
+kpython3 -m check_precession --ra 20:30:00 --dec -00:30:00 --refactor a --go
+check_precession.py: error: argument --dec: expected one argument
+
+kpython3 -m check_precession --ra 20:30:00 --dec=-00:30:00 --refactor a --go
+	- finished by ~150s
+kpython3 -m show_state
+	- finished by ~161s
+kpython3 -m check_precession --ra 20:45:00 --dec +35:00:00 --refactor a --go
+	- finished by ~242s
+
+Log: watch_keywords-20261202-163443.log
+
+
+-- B7 --
+
+Started the key watcher
+
+$ gshow -s nickelpoco POCMVFIN
+    POCMVFIN = -1
+$ modify -s nickelpoco POCMVFIN=1
+setting POCMVFIN = 1 (wait)
+$ gshow -s nickelpoco POCMVFIN
+    POCMVFIN =  0
+
+kpython3 -m check_precession --ra 20:45:00 --dec +35:00:00 --refactor a --go
+
+Already at the position
+
+Log: watch_keywords-20261202-164012.log
+
+
+-- B8 (ad hoc)  --
+
+
+Started the key watcher
+
+$ gshow -s nickelpoco POCRAD
+      POCRAD = 20:45:00.00 hours
+
+$ modify -s nickelpoco POCRAD=20:20:00.00
+setting POCRAD = 20:20:00.00 (wait)
+
+	- Yes this moves the telescope
+	- finished by ~113s
+
+Log: watch_keywords-20261202-164339.log
+
+Step 1C:
+--------
+
+-- C1 --
+
+GUI notes that the pointing is currently "On Target"
+
+Started the key watcher
+
+Ran: kpython3 -m check_guider_offset --east 10 --refactor --undo --go
+
+Hit enter to skip taking the image
+	- finished by ~95s
+	- I did not recognize the mark this time
+Hit enter again to skip taking the image
+	- finshed by ~110s
+
+Log: watch_keywords-20261202-164722.log
+
+Repeat:
+
+Started the key watcher
+
+Ran: kpython3 -m check_guider_offset --east 10 --refactor --undo --go
+
+Hit enter to skip taking the image
+	- slew finished by ~23s
+	- mark finished by ~34s
+Hit enter again to skip taking the image
+	- slew finshed by ~73s
+	- mark finshed by ~76s
+
+Log : watch_keywords-20261202-165021.log
+
+
+Repeat:
+
+Started the key watcher
+
+Ran: kpython3 -m check_guider_offset --east 10 --refactor --undo --go
+
+Hit enter to skip taking the image
+	- slew finished by ~23s
+	- mark finished quickly
+Hit enter again to skip taking the image
+	- slew finshed by ~54s
+	- mark finshed by ~59s
+
+Log : watch_keywords-20261202-165400.log
+
+
+Repeat:
+
+Started the key watcher
+
+Ran: kpython3 -m check_guider_offset --east 10 --refactor --undo --go
+
+Hit enter to skip taking the image
+	- slew finished by ~22s
+	- mark finished by ~27s
+Hit enter again to skip taking the image
+	- slew finshed by ~49s
+	- mark finshed by ~54s
+
+Log : watch_keywords-20261202-165535.log
+
+
+-- C2 --
+
+GUI notes that the pointing is currently "On Target"
+
+Started the key watcher
+
+Ran: kpython3 -m check_guider_offset --east 0 --north 10 --refactor --undo --go
+
+Hit enter to skip taking the image
+	- slew finished by ~38s
+	- mark finished by ~43s
+Hit enter again to skip taking the image
+	- slew finshed by ~64s
+	- mark finshed by ~69s
+
+Log: watch_keywords-20261202-165854.log
+
+
+-- C3 --
+
+GUI notes that the pointing is currently "On Target"
+
+Started the key watcher
+
+Ran: kpython3 -m check_guider_offset --east 5 --north 5 --refactor --undo --go
+
+Hit enter to skip taking the image
+	- 1st slew finished by ~16s
+	- 2nd slew finished by ~22s
+	- mark finished by ~27s
+Hit enter again to skip taking the image
+	- 1st slew finished by ~59s
+	- 2nd slew finished by ~65s
+	- mark finished by ~71s
+
+Log: watch_keywords-20261202-170121.log
+
+Repeat:
+
+Started the key watcher
+
+Ran: kpython3 -m check_guider_offset --east 5 --north 5 --refactor --undo --go
+
+Hit enter to skip taking the image
+	- 1st slew finished by ~22s
+	- 2nd slew finished by ~28s
+	- mark finished by ~33s
+Hit enter again to skip taking the image
+	- 1st slew finished by ~59s
+	- 2nd slew finished by ~65s
+	- mark finished by ~70s
+
+Log: watch_keywords-20261202-170358.log
+
+
+-- C4 --
+
+GUI notes that the pointing is currently "On Target"
+
+Started the key watcher
+
+Ran: kpython3 -m check_guider_offset --east 10 --mark --undo --go
+
+Hit enter to skip taking the image
+	- slew finished by ~27s
+	- immediately went to on-target
+Hit enter again to skip taking the image
+	- stalled
+
+Ended with:
+
+   [ERROR] - ValueError: nickelpoco.POCGDFIN did not change to 1 within 60 s of being written.
+Traceback (most recent call last):
+  File "<frozen runpy>", line 198, in _run_module_as_main
+  File "<frozen runpy>", line 88, in _run_code
+  File "/home/user/westfall/nickel_focus/tools/telescope/check_guider_offset.py", line 157, in <module>
+    main()
+  File "/home/user/westfall/nickel_focus/tools/telescope/check_guider_offset.py", line 151, in main
+    offset(poco, recorder, -args.east, -args.north, args.mark)
+  File "/home/user/westfall/nickel_focus/tools/telescope/check_guider_offset.py", line 69, in offset
+    _common.timed('  apply_guider_offset', poco.apply_guider_offset, east, north)
+  File "/home/user/westfall/nickel_focus/tools/telescope/_common.py", line 86, in timed
+    return function(*args, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/user/westfall/nickel_focus/nickel_focus/services/nickelpoco.py", line 327, in apply_guider_offset
+    self._arm_guider_move(timeout)
+  File "/home/user/westfall/nickel_focus/nickel_focus/services/nickelpoco.py", line 335, in _arm_guider_move
+    require(
+  File "/home/user/westfall/nickel_focus/nickel_focus/services/base.py", line 172, in require
+    raise ValueError(false_message)
+ValueError: nickelpoco.POCGDFIN did not change to 1 within 60 s of being written.
+
+
+Log: watch_keywords-20261202-170645.log
+
+Step 1D:
+--------
+
+Started the key watcher
+
+kpython3 -m watch_keywords --set focus 
+
+Ran: kpython3 -m check_secondary_unlock --go
+
+Log: watch_keywords-20261202-171034.log
+
+
+Step 1E:
+--------
+
+kpython3 -m show_state
+
+Log: show_state-20261202-171332.log
+
+
+--------------------
+
+After incorporating all the testing results and editing the code.
+
+- Using the observer GUI, moved to a new set of coordinates: 01:00:00.0, +33:05:55
+
+
+Started the key watcher
+
+kpython3 -m watch_keywords --set all
+
+- Use the GUI to find the nearest pointing star and acquire it
+	- Found Focusing00 - Object Name is "given", not Focusing00
+
+- Use check_offset to offset by 5" E and 5" N.
+	- Completed successfully at ~239s
+
+- Offset the telescope manually by 320" east
+	- Completed successfully at ~329s
+
+- Use check_offset to offset by 5" E and mark
+	- Offset completed successfully at ~396s
+	- Then threw an error when attempting to mark
+
+[ERROR] - ValueError: The relative offset applied, 325.0″ E, 0.0″ N, is more than 300" (e.g. drift from a spell with tracking off); marking the target centered would add it to the pointing zero point.  Re-acquire the target to clear it.
+Traceback (most recent call last):
+  File "<frozen runpy>", line 198, in _run_module_as_main
+  File "<frozen runpy>", line 88, in _run_code
+  File "/home/user/westfall/nickel_focus/tools/telescope/check_offset.py", line 104, in <module>
+    main()
+  File "/home/user/westfall/nickel_focus/tools/telescope/check_offset.py", line 95, in main
+    offset(poco, recorder, args.east, args.north, args.mark)
+  File "/home/user/westfall/nickel_focus/tools/telescope/check_offset.py", line 49, in offset
+    _common.timed('  mark_centered', telescope.mark_centered)
+  File "/home/user/westfall/nickel_focus/tools/telescope/_common.py", line 86, in timed
+    return function(*args, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/user/westfall/nickel_focus/nickel_focus/slew.py", line 317, in mark_centered
+    raise ValueError(
+ValueError: The relative offset applied, 325.0″ E, 0.0″ N, is more than 300" (e.g. drift from a spell with tracking off); marking the target centered would add it to the pointing zero point.  Re-acquire the target to clear it.
+
+- Re-acquired the target using the observer GUI
+	- Completed successfully at ~474s
+
+- Found the nearest pointing star (Pointing00) and moved to it
+	- Completed successfully at ~581s
+
+
+

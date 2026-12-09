@@ -14,7 +14,6 @@ import sys
 import traceback
 import warnings
 
-from IPython import embed
 
 # NOTE: BEWARE of importing anything from the broader package into this module.
 # It is likely to cause a circular import.

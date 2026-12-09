@@ -115,13 +115,26 @@ class TestNickelTelescopePointing:
         assert current.ra.hour == pytest.approx(5.5), 'the current RA should be read in hours'
         assert current.dec.deg == pytest.approx(30.25), 'the current Dec should be read in degrees'
 
+    def test_current_is_in_the_catalog_frame(self, fake_telescope):
+        fake_telescope.keyword('nickelpoco', 'POCRAA').value = '00:30:48.78'
+        fake_telescope.keyword('nickelpoco', 'POCDECA').value = '-28:06:42.4'
+        fake_telescope.keyword('nickelpoco', 'POCORAA').value = '00:32:34.26'  # observed frame
+        fake_telescope.keyword('nickelpoco', 'POCODECA').value = '-28:20:42.9'
+
+        current = slew.NickelTelescopePointing(NickelPoco()).current
+
+        assert current.ra.hour == pytest.approx(0.51355, abs=1e-5), \
+            'the current RA should be read from POCRAA, in hours'
+        assert current.dec.deg == pytest.approx(-28.11178, abs=1e-5), \
+            'the current Dec should be read from POCDECA, keeping its sign'
+
     def test_slew_writes_binary_radians(self, fake_telescope):
         telescope = slew.NickelTelescopePointing(NickelPoco())
 
         telescope.slew_to(Angle('05:30:00', unit='hourangle'), Angle('-20:15:00', unit='deg'))
 
-        rad = fake_telescope.keyword('nickelpoco', 'POCORAD')
-        decd = fake_telescope.keyword('nickelpoco', 'POCODECD')
+        rad = fake_telescope.keyword('nickelpoco', 'POCRAD')
+        decd = fake_telescope.keyword('nickelpoco', 'POCDECD')
         assert rad.writes == [pytest.approx(Angle(5.5, unit='hourangle').radian)], \
             'the target RA should be written in radians'
         assert decd.writes == [pytest.approx(Angle(-20.25, unit='deg').radian)], \
@@ -142,20 +155,87 @@ class TestNickelTelescopePointing:
             'the target should be logged in sexagesimal, with the sign of a small negative Dec'
         assert fake_telescope.ra == pytest.approx(5.5), 'the simulated telescope should arrive'
 
+    def test_slew_sets_the_object_name_first(self, fake_telescope, caplog):
+        telescope = slew.NickelTelescopePointing(NickelPoco())
+
+        with caplog.at_level(logging.INFO, logger='nickel_focus'):
+            telescope.slew_to(5.5, 20.25, name='Focusing 00')
+
+        poco_writes = [name for service, name, _ in fake_telescope.ktl.writes
+                       if service == 'nickelpoco']
+        assert poco_writes == ['POCOBJNA', 'POCRAD', 'POCDECD'], \
+            'the object name should be written before the target'
+        assert fake_telescope.keyword('nickelpoco', 'POCOBJNA').value == 'Focusing 00', \
+            'the name should be written as given, space included'
+        assert any(r.getMessage().endswith('(Focusing 00)') for r in caplog.records), \
+            'the name should be logged with the target'
+        assert not any(r.levelno == logging.WARNING for r in caplog.records), \
+            'a name poco reports back should not warn'
+
+    @pytest.mark.parametrize('name', [None, ''])
+    def test_slew_without_a_name_leaves_the_object_name(self, fake_telescope, name):
+        fake_telescope.keyword('nickelpoco', 'POCOBJNA').value = 'Earlier'
+
+        slew.NickelTelescopePointing(NickelPoco()).slew_to(5.5, 20.25, name=name)
+
+        assert fake_telescope.keyword('nickelpoco', 'POCOBJNA').writes == [], \
+            'without a name, POCOBJNA should not be written'
+
+    def test_slew_warns_if_poco_reports_another_name(self, fake_telescope, caplog):
+        fake_telescope.keyword('nickelpoco', 'POCOBJNA').on_write = (
+            lambda value: setattr(fake_telescope.keyword('nickelpoco', 'POCOBJNA'), 'value',
+                                  'Truncated')
+        )
+        with caplog.at_level(logging.INFO, logger='nickel_focus'):
+            slew.NickelTelescopePointing(NickelPoco()).slew_to(5.5, 20.25, name='Focusing 00')
+
+        assert any('reports \'Truncated\'' in r.getMessage() for r in caplog.records
+                   if r.levelno == logging.WARNING), \
+            'a name poco does not report back should be warned about'
+        assert len(fake_telescope.slew_calls) == 1, 'the slew should still go ahead'
+
+    def test_slew_waits_for_the_move_and_checks_the_target(self, fake_telescope):
+        telescope = slew.NickelTelescopePointing(NickelPoco())
+
+        telescope.slew_to(5.5, 20.25)
+
+        assert fake_telescope.keyword('nickelpoco', 'POCOCMD').value == 0, \
+            'slew_to should return only once POCOCMD has left 1'
+        assert telescope.poco.target().separation(
+            SkyCoord(ra=5.5, dec=20.25, unit=('hourangle', 'deg'))
+        ).arcsec < 1, "poco's target should be the requested one"
+
+    def test_an_applied_offset_does_not_block_a_new_target(self, fake_telescope):
+        fake_telescope.add_relative_offset(10., 0.)  # POCOT = 1, as with an offset applied
+        telescope = slew.NickelTelescopePointing(NickelPoco())
+
+        telescope.slew_to(5.5, 20.25)
+
+        assert len(fake_telescope.slew_calls) == 1, \
+            'POCOT = 1 alone (an applied offset) should not prevent a new target'
+
     @pytest.mark.parametrize('flag,message', [
         ('movement_allowed', 'Telescope movement is disabled!'),
         ('tracking_on', 'Tracking is disabled!'),
-        ('ready', 'Telescope is not ready to move to a new target!'),
-        ('reaches_target', 'Telescope failed to make it to target within 5 min.'),
     ])
-    def test_slew_failures(self, fake_telescope, flag, message):
+    def test_gates(self, fake_telescope, flag, message):
         setattr(fake_telescope, flag, False)
         telescope = slew.NickelTelescopePointing(NickelPoco())
 
         with pytest.raises(ValueError, match=message):
             telescope.slew_to(5.5, 20.25)
-        if flag != 'reaches_target':
-            assert fake_telescope.slew_calls == [], 'a failed check must not command a slew'
+        assert fake_telescope.slew_calls == [], 'a failed check must not command a move'
+        assert fake_telescope.keyword('nickelpoco', 'POCRAD').writes == [], \
+            'a failed check must not write the target'
+
+    def test_refuses_while_moving(self, fake_telescope):
+        fake_telescope.keyword('nickelpoco', 'POCOCMD').value = 1
+        telescope = slew.NickelTelescopePointing(NickelPoco())
+
+        with pytest.raises(ValueError, match='still moving'):
+            telescope.slew_to(5.5, 20.25)
+        assert fake_telescope.slew_calls == [], \
+            'no move should be commanded while the telescope is moving'
 
     def test_slew_reports_a_service_that_does_not_reply(self, fake_telescope):
         telescope = slew.NickelTelescopePointing(NickelPoco())
@@ -164,3 +244,51 @@ class TestNickelTelescopePointing:
         with pytest.raises(KTLTimeoutError, match='No reply from nickelpoco.POCTRCK'):
             telescope.slew_to(5.5, 20.25)
         assert fake_telescope.slew_calls == [], 'no slew should be commanded without a reply'
+
+    def test_failed_move_raises(self, fake_telescope):
+        fake_telescope.reaches_target = False
+        telescope = slew.NickelTelescopePointing(NickelPoco())
+
+        with pytest.raises(ValueError, match='failed to reach the target'):
+            telescope.slew_to(5.5, 20.25)
+
+    def test_warns_after_a_failed_move(self, fake_telescope, caplog):
+        fake_telescope.keyword('nickelpoco', 'POCOCMD').value = -1
+        telescope = slew.NickelTelescopePointing(NickelPoco())
+
+        with caplog.at_level(logging.INFO, logger='nickel_focus'):
+            telescope.slew_to(5.5, 20.25)
+
+        assert any('previous telescope move failed' in r.getMessage() for r in caplog.records), \
+            'a previous failed move should be warned about, not block the slew'
+        assert len(fake_telescope.slew_calls) == 1, 'the slew should still be commanded'
+
+    def test_desired_position_not_taken_raises(self, fake_telescope):
+        fake_telescope.loads_desired_target = False
+        fake_telescope.ra, fake_telescope.dec = 1., 10.  # away from poco's old target
+        telescope = slew.NickelTelescopePointing(NickelPoco())
+
+        with pytest.raises(ValueError, match='not to the requested target'):
+            telescope.slew_to(5.5, 20.25)
+
+    def test_no_move_needed(self, fake_telescope, caplog, monkeypatch):
+        monkeypatch.setattr(slew, 'SLEW_START_TIMEOUT', 0.1)
+        fake_telescope.moves_to_same_target = False
+        telescope = slew.NickelTelescopePointing(NickelPoco())
+        telescope.slew_to(5.5, 20.25)
+
+        with caplog.at_level(logging.INFO, logger='nickel_focus'):
+            telescope.slew_to(5.5, 20.25)
+
+        assert any('already on the target' in r.getMessage() for r in caplog.records), \
+            'a repeat of the current target that starts no move should return, not raise'
+        assert len(fake_telescope.slew_calls) == 1, 'only the first call should move'
+
+    def test_no_move_to_a_new_target_raises(self, fake_telescope, monkeypatch):
+        monkeypatch.setattr(slew, 'SLEW_START_TIMEOUT', 0.1)
+        fake_telescope.loads_desired_target = False
+        fake_telescope.moves_to_same_target = False
+        telescope = slew.NickelTelescopePointing(NickelPoco())
+
+        with pytest.raises(ValueError, match='did not start moving'):
+            telescope.slew_to(5.5, 20.25)

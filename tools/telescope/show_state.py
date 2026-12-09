@@ -1,4 +1,3 @@
-#!/usr/bin/env python
 """
 Print every keyword the focus software uses, as ascii and binary.  Read only.
 

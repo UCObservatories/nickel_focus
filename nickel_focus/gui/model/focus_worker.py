@@ -122,9 +122,13 @@ class FocusWorker(QtCore.QThread):
 
     def request_stop(self):
         """
-        Ask the sequence to stop after the exposure currently in progress
-        finishes -- never mid-exposure. Has no effect once
-        the run has already finished.
+        Ask the sequence to stop once the current step is complete.  A step
+        moves the focus, takes an exposure, and measures it, and the request
+        is checked only after the step's result has been emitted, so a focus
+        move already under way still finishes, and its exposure is still
+        taken, measured, and shown.  The run then fits the points taken so
+        far, as at the end of a full sequence.  Has no effect once the run
+        has already finished.
         """
         self.stop_requested = True
 

@@ -8,6 +8,7 @@ ever constructed.
 import logging
 from pathlib import Path
 
+from astropy.io import fits
 import numpy as np
 import pytest
 
@@ -165,8 +166,6 @@ def test_reanalyze_with_coordinate_method(focus_sweep):
 
 
 def test_exposure_object_name_reads_the_header(tmp_path):
-    from astropy.io import fits
-    import numpy as np
     named = tmp_path / 'named.fits'
     header = fits.Header()
     header['OBJECT'] = 'Pointing12: focus=345.0'
@@ -182,8 +181,6 @@ def test_exposure_object_name_reads_the_header(tmp_path):
 
 
 def _fits_with(tmp_path, name, **cards):
-    from astropy.io import fits
-    import numpy as np
     header = fits.Header()
     for key, value in cards.items():
         header[key] = value
@@ -246,7 +243,6 @@ def test_common_binning(binnings, expected):
 
 def _write_blank(path):
     """A frame with noise but no star, which can't be measured."""
-    from astropy.io import fits
     data = np.random.default_rng(1).normal(1000., 10., (101, 101)).astype(np.uint16)
     fits.writeto(path, data, overwrite=True)
     return data
@@ -322,3 +318,110 @@ def test_fwhm_helpers_handle_no_measurement():
     assert focus.fwhm_arcsec(3., None) is None, 'an unknown binning should have no arcsec value'
     assert focus.fwhm_arcsec(3., 2) == pytest.approx(3. * 0.1665 * 2), \
         'the arcsec value should use the binned plate scale'
+
+
+# -- adding exposures measured elsewhere ------------------------------------------
+
+def test_add_result_appends_to_the_sequence_data(focus_sweep):
+    source = _make_sequence(focus_sweep)
+    results = list(source.step(method='brightest'))
+    seq = focus.ManualFocusSequence()
+
+    added = [seq.add_result(focus.StepResult(**{**vars(r), 'index': 0})) for r in results]
+
+    assert [r.index for r in added] == list(range(len(results))), \
+        'each added result should be indexed by its position in the sequence'
+    assert seq.observed_focus == [r.focus_value for r in results], \
+        'the focus values should be appended'
+    assert seq.exposures == [r.exposure for r in results], 'the exposures should be appended'
+    assert seq.img_quality == [r.fwhm for r in results], 'the image quality should be appended'
+    assert seq.binnings == [r.binning for r in results], 'the binnings should be appended'
+    assert seq.centroids == [r.centroid for r in results], 'the centroids should be appended'
+    assert seq.step_iter == len(results), 'step_iter should count the added exposures'
+
+
+def test_add_result_recomputes_the_outlier_flag(focus_sweep):
+    result = next(_make_sequence(focus_sweep).step(method='brightest'))
+    seq = focus.ManualFocusSequence()
+    for _ in range(4):
+        seq.add_result(focus.StepResult(**{**vars(result), 'is_outlier': True}))
+    far = focus.StepResult(**{**vars(result), 'centroid': (result.centroid[0] + 40.,
+                                                           result.centroid[1])})
+
+    assert not seq.add_result(focus.StepResult(**{**vars(result), 'is_outlier': True})) \
+        .is_outlier, 'a centroid matching the others should not be an outlier'
+    assert seq.add_result(far).is_outlier, 'a centroid far from the others should be an outlier'
+
+
+def test_add_result_keeps_an_unmeasured_exposure(focus_sweep):
+    result = next(_make_sequence(focus_sweep).step(method='brightest'))
+    unmeasured = focus.StepResult(**{**vars(result), 'fwhm': None, 'centroid': None})
+    seq = focus.ManualFocusSequence()
+    seq.add_result(result)
+
+    added = seq.add_result(unmeasured)
+    later = seq.add_result(result)
+
+    assert not added.is_outlier, 'an unmeasured exposure should never be an outlier'
+    assert seq.img_quality == [result.fwhm, None, result.fwhm], \
+        'the unmeasured exposure should be kept, with no image quality'
+    assert later.index == 2, 'exposures added after an unmeasured one should still be indexed'
+
+
+def test_manual_sequence_never_steps():
+    seq = focus.ManualFocusSequence()
+
+    assert seq._focus is None and seq._exposure is None, \
+        'a manual sequence should have no hardware'
+    assert seq.expected_steps is None, 'a manual sequence has no planned number of steps'
+    assert list(seq.step()) == [], 'a manual sequence should never take a step'
+
+
+def test_reanalyze_covers_added_results(focus_sweep):
+    results = list(_make_sequence(focus_sweep).step(method='brightest'))
+    seq = focus.ManualFocusSequence()
+    for result in results:
+        seq.add_result(result)
+
+    remeasured = list(seq.reanalyze(method='brightest'))
+
+    assert [r.exposure for r in remeasured] == [r.exposure for r in results], \
+        'reanalysis should remeasure every added exposure'
+    assert seq.img_quality == pytest.approx([r.fwhm for r in results]), \
+        'remeasuring with the same method should give the same image quality'
+
+
+# -- focus values recorded in OBJECT ------------------------------------------------
+
+@pytest.mark.parametrize('object_name, expected', [
+    ('Focusing03: focus=345.0', 345.),
+    ('Pointing12: focus=352', 352.),
+    ('A long name shortened...: focus=-3.5', -3.5),
+    ('unknown: focus=340.0  ', 340.),
+    ('Focusing03', None),
+    ('focus=abc', None),
+    ('', None),
+    (None, None),
+])
+def test_object_focus(object_name, expected):
+    assert focus.object_focus(object_name) == expected, \
+        f'the focus recorded in {object_name!r} should be {expected!r}'
+
+
+def test_object_focus_matches_what_exposures_record():
+    seq = focus.FocusSequence()
+    seq._focus = type('FakeFocus', (), {'current': 347.26})()
+    seq.object_name = 'Focusing03'
+
+    assert focus.object_focus(seq.exposure_object()) == pytest.approx(347.3), \
+        'the focus written to OBJECT should read back, to one decimal place'
+
+
+def test_exposure_focus_reads_the_header(tmp_path):
+    named = _fits_with(tmp_path, 'named.fits', OBJECT='Pointing12: focus=345.0')
+    plain = _fits_with(tmp_path, 'plain.fits', OBJECT='Pointing12')
+
+    assert focus.exposure_focus(named) == 345., 'the focus should be read from OBJECT'
+    assert focus.exposure_focus(plain) is None, 'an OBJECT without a focus should give None'
+    assert focus.exposure_focus(tmp_path / 'missing.fits') is None, \
+        'an unreadable file should give None'

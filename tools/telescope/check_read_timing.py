@@ -1,4 +1,3 @@
-#!/usr/bin/env python
 """
 Time keyword reads.  Read only.
 

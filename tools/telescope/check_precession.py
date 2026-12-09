@@ -1,14 +1,13 @@
-#!/usr/bin/env python
 """
 Compare a catalog target's J2000 and apparent coordinates, and (with --go)
 where the telescope ends up when slewed to it as the focus GUI does.
 
-Checks (ktl_interface_refactor.md §5.1 #4): POCORAD/POCODECD are described
-as apparent coordinates, but the GUI writes catalog (J2000) coordinates to
-them.  If so, the telescope stops short of the target by the precession
-since J2000 (about 20 arcmin).  After the slew, the telescope's position
-(POCORAA/POCODECA) is compared with both; check an image too, to see where
-the star actually is.
+The focus GUI writes catalog (J2000) coordinates to POCRAD/POCDECD and
+waits on POCOCMD (NickelTelescopePointing.slew_to).  Poco precesses them and
+adds the pointing zero point (POCGDX/POCGDY), so the telescope's position
+(POCORAA/POCODECA) differs from the apparent coordinates by about that zero
+point.  After the slew, the position is compared with both; check an image
+too, to see where the star actually is.
 
 The target is the one nearest the telescope in the packaged pointing/focus
 catalog (or --file), as the GUI's "Find nearest" chooses it, optionally
@@ -67,7 +66,8 @@ def main():
     p.add_argument('--name', default=None, help='Only targets whose names contain this.')
     p.add_argument('--file', help='A starlist file instead of the packaged catalog.')
     p.add_argument('--ra', help='Target RA (J2000), e.g. 05:30:00; with --dec.')
-    p.add_argument('--dec', help='Target Dec (J2000), e.g. +20:15:00; with --ra.')
+    p.add_argument('--dec', help='Target Dec (J2000), e.g. +20:15:00; with --ra.  Write a '
+                                 'negative Dec as --dec=-00:30:00.')
     args = p.parse_args()
     if (args.ra is None) != (args.dec is None):
         p.error('give both --ra and --dec, or neither')
@@ -86,17 +86,19 @@ def main():
     log.info(f'  J2000 to apparent: {j2000.separation(apparent_values).arcmin:.1f} arcmin')
 
     _common.plan(args, [
-        f'Slew to {name!r} as the focus GUI does: its J2000 coordinates written to '
-        'POCORAD/POCODECD.',
-        'Compare the telescope position (POCORAA/POCODECA) with the J2000 and apparent '
-        'coordinates.',
+        f'Slew to {name!r}: its J2000 coordinates written to POCRAD/POCDECD, waiting on '
+        'POCOCMD, as the focus GUI does (slew_to).',
+        'Compare the telescope position, actual (POCRAA/POCDECA) and observed '
+        '(POCORAA/POCODECA), with the J2000 and apparent coordinates.',
     ])
     telescope = slew.NickelTelescopePointing(poco)
-    _common.timed('Slew', telescope.slew_to, j2000.ra, j2000.dec)
-    position = telescope.current
-    show('telescope (POCORAA/DECA)', position)
-    log.info(f'  from J2000:    {position.separation(j2000).arcmin:.2f} arcmin')
-    log.info(f'  from apparent: {position.separation(apparent_values).arcmin:.2f} arcmin')
+    _common.timed('Slew', telescope.slew_to, j2000.ra, j2000.dec,
+                  name=None if args.ra is not None else name)
+    for label, position in (('telescope (POCRAA/DECA)', telescope.current),
+                            ('telescope (POCORAA/ODECA)', poco.observed_pointing())):
+        show(label, position)
+        log.info(f'  from J2000:    {position.separation(j2000).arcmin:.2f} arcmin')
+        log.info(f'  from apparent: {position.separation(apparent_values).arcmin:.2f} arcmin')
     log.info('Now take an image to see where the star actually is.')
 
 

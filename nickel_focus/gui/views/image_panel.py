@@ -58,6 +58,69 @@ class ElidingComboBox(QtWidgets.QComboBox):
         return super().event(event)
 
 
+CROSSHAIR_SIZE = 25
+"""The red crosshair pointer's size, in (logical) pixels; odd, so it has a center pixel."""
+
+CROSSHAIR_WIDTH = 2
+"""The width of the red crosshair's lines, in (logical) pixels."""
+
+CROSSHAIR_COLOR = '#ff0000'
+"""The red crosshair pointer's color: pure red, drawn fully opaque."""
+
+CROSSHAIR_GAP = 3
+"""
+The radius, in pixels, of the gap at the red crosshair's center, so the
+pixel it points at isn't hidden.
+"""
+
+
+def crosshair_cursor(device_pixel_ratio=1.):
+    """
+    The image's pointer while every key works: a red crosshair,
+    :data:`CROSSHAIR_SIZE` pixels across, with :data:`CROSSHAIR_WIDTH` lines
+    and a small gap at its center (:data:`CROSSHAIR_GAP`), the center pixel
+    being the pointer's hot spot.  Needs a running
+    :class:`PySide6.QtWidgets.QApplication`.
+
+    Parameters
+    ----------
+    device_pixel_ratio : :obj:`float`, optional
+        The display's physical pixels per logical pixel (e.g. 2 on a Mac's
+        high-resolution display).  The crosshair is drawn at that (rounded)
+        resolution, so it's sharp there; at 1 it's drawn pixel for pixel.
+        (A higher-resolution image on a display that doesn't scale cursors,
+        e.g. X11, would appear larger, with its hot spot away from its
+        visible center.)
+
+    Returns
+    -------
+    :class:`PySide6.QtGui.QCursor`
+    """
+    scale = max(1, round(device_pixel_ratio))
+    size = CROSSHAIR_SIZE * scale
+    pixmap = QtGui.QPixmap(size, size)
+    pixmap.fill(QtCore.Qt.GlobalColor.transparent)
+    painter = QtGui.QPainter(pixmap)
+    # Every pixel drawn fully opaque: no antialiased (partly transparent) edges.
+    painter.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing, False)
+    pen = QtGui.QPen(QtGui.QColor(CROSSHAIR_COLOR))
+    pen.setWidthF(CROSSHAIR_WIDTH * scale)
+    pen.setCapStyle(QtCore.Qt.PenCapStyle.FlatCap)
+    painter.setPen(pen)
+    # Centered so the lines cover whole pixels: those starting at the hot
+    # spot (the center pixel), CROSSHAIR_WIDTH of them.
+    hot = CROSSHAIR_SIZE // 2
+    middle = (hot + CROSSHAIR_WIDTH / 2) * scale
+    gap = (CROSSHAIR_GAP + 0.5) * scale
+    for start, end in ((0, middle - gap), (middle + gap, size)):
+        painter.drawLine(QtCore.QPointF(start, middle), QtCore.QPointF(end, middle))
+        painter.drawLine(QtCore.QPointF(middle, start), QtCore.QPointF(middle, end))
+    painter.end()
+    if scale > 1:
+        pixmap.setDevicePixelRatio(scale)
+    return QtGui.QCursor(pixmap, hot, hot)
+
+
 class ImagePanel(QtWidgets.QWidget):
     """
     Shows the exposures collected by a focus sequence, one at a time.
@@ -80,7 +143,10 @@ class ImagePanel(QtWidgets.QWidget):
     note that "most recently
     added" is not the same as "highest focus value," since an adaptive
     (:class:`~nickel_focus.focus.AutomatedFocusSequence`) run doesn't acquire
-    focus values in order.
+    focus values in order.  An exposure added with ``show=True`` (e.g. a
+    single exposure the user asked for) is displayed regardless.  Every
+    change of the displayed exposure is announced with
+    :attr:`~nickel_focus.gui.views.image_panel.ImagePanel.displayedResultChanged`.
 
     Hovering over a displayed source and pressing 'm' emits
     :attr:`~nickel_focus.gui.views.image_panel.ImagePanel.sourceSelected` with
@@ -113,6 +179,14 @@ class ImagePanel(QtWidgets.QWidget):
     measured source.  Unlike 'm' and 'p', it works whether or not a sequence
     is running.
 
+    The keys reach the image only while it has the keyboard.  It takes the
+    keyboard when the pointer enters it (or it's clicked), unless an entry
+    box with an edit that hasn't been accepted has it.  A thin frame around
+    the image shows the state (see :meth:`key_state`): light blue while
+    every key works, gray while only 'r' does (something is running), and
+    none while the keys go elsewhere.  While every key works, the pointer
+    over the image is a red crosshair (see :func:`crosshair_cursor`).
+
     While the mouse is over the image, a small readout just below and to the
     right of the pointer shows the pixel under it and that pixel's *raw* value
     (:attr:`~nickel_focus.focus.StepResult.raw`, before background
@@ -142,7 +216,25 @@ class ImagePanel(QtWidgets.QWidget):
     #: pressed, only while selection is enabled.
     starRemoved = QtCore.Signal(float, float)
 
+    #: Emitted with the newly displayed :class:`~nickel_focus.focus.StepResult`
+    #: whenever it changes (a new or picked exposure, or an updated
+    #: measurement of it), or with None when the panel is cleared.
+    displayedResultChanged = QtCore.Signal(object)
+
     POINTING_COLOR = 'cyan'
+
+    CCD_BOX_COLOR = 'lime'
+    """The color of the CCD's field of view drawn on the finding chart."""
+
+    KEY_BORDER_WIDTH = 2
+    """The width, in pixels, of the frame around the image (see :meth:`key_state`)."""
+
+    KEY_BORDER_COLORS = {
+        'active': '#8ab6e8',      # light blue: every key works
+        'busy': '#b0b0b0',        # gray: only 'r' works while something runs
+        'inactive': 'transparent',
+    }
+    """The frame's color for each :meth:`key_state`."""
     """The color of a pending pointing offset's line, markers, and label."""
 
     #: Available stretch options, by name, as callables returning an
@@ -161,11 +253,12 @@ class ImagePanel(QtWidgets.QWidget):
     has.  Kept small so it never sets the window's minimum width.
     """
 
-    READOUT_OFFSET = 14
+    READOUT_OFFSET = 18
     """
     Distance, in screen pixels, from the mouse pointer to the near corner of
     the pixel-value readout, horizontally and vertically.  Large enough to
-    clear the arrow pointer.
+    clear the arrow pointer, and to keep the corner off the crosshair's
+    center (its arms reach :data:`CROSSHAIR_SIZE` // 2 pixels from it).
     """
 
     STRETCHES = {
@@ -192,6 +285,8 @@ class ImagePanel(QtWidgets.QWidget):
         self._results = []          # StepResults, kept sorted by focus_value
         self._latest_result = None  # most recently *added* result (acquisition order)
         self._current = None        # currently displayed result
+        self._chart = None          # the finding chart (see set_finding_chart), or None
+        self._showing_chart = False  # whether the finding chart is displayed
         self._data_shape = None     # (ny, nx) of the currently displayed frame
         self._zoom = 1.0
         self._stretch_name = next(iter(self.STRETCHES))
@@ -200,6 +295,7 @@ class ImagePanel(QtWidgets.QWidget):
         # The selected stars to box, by exposure path (see set_star_boxes);
         # an exposure not in it has its own measured source boxed.
         self._star_boxes = None
+        self._crosshair = None  # the crosshair pointer, made when first needed
 
         self.figure = Figure(figsize=(5, 5))
         # No ticks/labels/title are ever drawn (the exposure/focus value
@@ -262,8 +358,18 @@ class ImagePanel(QtWidgets.QWidget):
         top.addWidget(self.exposure_combo, 1)
         top.addWidget(self.stretch_combo)
 
+        # A thin frame around the image shows whether the keys work (see
+        # key_state); the frame's own margin is the border's width.
+        self.canvas_frame = QtWidgets.QFrame()
+        self.canvas_frame.setObjectName('imageFrame')
+        frame_layout = QtWidgets.QVBoxLayout(self.canvas_frame)
+        frame_layout.setContentsMargins(*[self.KEY_BORDER_WIDTH] * 4)
+        frame_layout.addWidget(self.canvas)
+        self.canvas.installEventFilter(self)
+        self._update_key_indicator()
+
         grid = QtWidgets.QGridLayout()
-        grid.addWidget(self.canvas, 0, 0)
+        grid.addWidget(self.canvas_frame, 0, 0)
         grid.addWidget(self.v_scroll, 0, 1)
         grid.addWidget(self.h_scroll, 1, 0)
 
@@ -312,7 +418,7 @@ class ImagePanel(QtWidgets.QWidget):
         and center positions apply to it).
         """
         self._pointing_offset = offset
-        if self._current is not None:
+        if self._displaying():
             self._render(reset_view=False)
 
     def set_star_boxes(self, boxes):
@@ -329,7 +435,7 @@ class ImagePanel(QtWidgets.QWidget):
             exposure missing from it has its own measured source boxed.
         """
         self._star_boxes = boxes
-        if self._current is not None:
+        if self._displaying():
             self._render(reset_view=False)
 
     def clear_pointing_offset(self):
@@ -337,7 +443,7 @@ class ImagePanel(QtWidgets.QWidget):
         if self._pointing_offset is None:
             return
         self._pointing_offset = None
-        if self._current is not None:
+        if self._displaying():
             self._render(reset_view=False)
 
     def set_selection_enabled(self, enabled):
@@ -349,6 +455,68 @@ class ImagePanel(QtWidgets.QWidget):
         one is running).
         """
         self._selection_enabled = bool(enabled)
+        self._update_key_indicator()
+
+    def key_state(self):
+        """
+        Whether the image's keys work: ``'active'`` -- the image has the
+        keyboard and every key works; ``'busy'`` -- it has the keyboard, but
+        only 'r' works, since selection is disabled (something is running);
+        or ``'inactive'`` -- the keys go elsewhere.
+        """
+        if not self.canvas.hasFocus():
+            return 'inactive'
+        return 'active' if self._selection_enabled and not self._showing_chart else 'busy'
+
+    def eventFilter(self, watched, event):
+        """
+        Watch the canvas: update the key indicator when it gains or loses the
+        keyboard, and give it the keyboard when the pointer enters it (see
+        :meth:`_take_focus_on_hover`).
+        """
+        # While the panel is being destroyed, Qt may still deliver events
+        # (e.g. losing focus) after its Python attributes are gone.
+        canvas = getattr(self, 'canvas', None)
+        if canvas is not None and watched is canvas and hasattr(self, 'canvas_frame'):
+            kind = event.type()
+            if kind in (QtCore.QEvent.Type.FocusIn, QtCore.QEvent.Type.FocusOut):
+                self._update_key_indicator()
+            elif kind == QtCore.QEvent.Type.Enter:
+                self._take_focus_on_hover()
+        return super().eventFilter(watched, event)
+
+    def _take_focus_on_hover(self):
+        """
+        Give the canvas the keyboard, so the keys work without a click --
+        unless the widget that has it holds an edit that hasn't been
+        accepted (an entry box shown light red, which has an ``is_pending``
+        method), whose next keystrokes are surely meant for it.
+        """
+        widget = QtWidgets.QApplication.focusWidget()
+        for candidate in (widget, None if widget is None else widget.parentWidget()):
+            is_pending = getattr(candidate, 'is_pending', None)
+            if callable(is_pending) and is_pending():
+                return
+        self.canvas.setFocus(QtCore.Qt.FocusReason.MouseFocusReason)
+
+    def _update_key_indicator(self):
+        """
+        Show :meth:`key_state`: the frame around the image in
+        :attr:`KEY_BORDER_COLORS`, and a red crosshair pointer over the image
+        (see :func:`crosshair_cursor`) while every key works (an arrow
+        otherwise).
+        """
+        state = self.key_state()
+        self.canvas_frame.setStyleSheet(
+            f'QFrame#imageFrame {{ border: {self.KEY_BORDER_WIDTH}px solid '
+            f'{self.KEY_BORDER_COLORS[state]}; }}'
+        )
+        if state == 'active':
+            if self._crosshair is None:
+                self._crosshair = crosshair_cursor(self.canvas.devicePixelRatioF())
+            self.canvas.setCursor(self._crosshair)
+        else:
+            self.canvas.setCursor(QtCore.Qt.CursorShape.ArrowCursor)
 
     @staticmethod
     def exposure_label(result):
@@ -360,14 +528,18 @@ class ImagePanel(QtWidgets.QWidget):
         detail = result.object_name or f'focus={result.focus_value:.1f}'
         return f'{result.exposure.name} - {detail}'
 
-    def add_result(self, result):
+    def add_result(self, result, show=False):
         """
         Add a newly-collected :class:`~nickel_focus.focus.StepResult` to the
         exposure drop-down, inserted to keep it sorted by focus value, and
-        display it if this panel is currently tracking the most recently added
-        exposure (see the class docstring).
+        display it if ``show`` is True or this panel is currently tracking the
+        most recently added exposure (see the class docstring).
         """
-        tracking_latest = self._current is None or self._current is self._latest_result
+        # Looking at the finding chart counts as browsing.
+        tracking_latest = show or (
+            not self._showing_chart
+            and (self._current is None or self._current is self._latest_result)
+        )
 
         focus_values = [r.focus_value for r in self._results]
         insert_at = bisect.bisect_right(focus_values, result.focus_value)
@@ -375,9 +547,9 @@ class ImagePanel(QtWidgets.QWidget):
         self._latest_result = result
 
         self.exposure_combo.blockSignals(True)
-        self.exposure_combo.insertItem(insert_at, self.exposure_label(result))
+        self.exposure_combo.insertItem(insert_at + self._chart_entries(), self.exposure_label(result))
         if tracking_latest:
-            self.exposure_combo.setCurrentIndex(insert_at)
+            self.exposure_combo.setCurrentIndex(insert_at + self._chart_entries())
         self.exposure_combo.blockSignals(False)
 
         if tracking_latest:
@@ -409,7 +581,9 @@ class ImagePanel(QtWidgets.QWidget):
             self._latest_result = result
 
         self.exposure_combo.blockSignals(True)
-        self.exposure_combo.setItemText(existing_index, self.exposure_label(result))
+        self.exposure_combo.setItemText(
+            existing_index + self._chart_entries(), self.exposure_label(result)
+        )
         self.exposure_combo.blockSignals(False)
 
         if was_current:
@@ -418,8 +592,11 @@ class ImagePanel(QtWidgets.QWidget):
     def show_result(self, result):
         """Display ``result``, resetting to a fit-to-view zoom."""
         self._current = result
+        self._showing_chart = False
+        self._update_key_indicator()
         self._zoom = 1.0
         self._render(reset_view=True)
+        self.displayedResultChanged.emit(result)
 
     def _show_result_preserving_view(self, result):
         """
@@ -445,21 +622,88 @@ class ImagePanel(QtWidgets.QWidget):
         new_y0 = round(center_y - new_view_h / 2)
         self._set_scroll_position(new_x0, new_y0)
         self._render(reset_view=False)
+        self.displayedResultChanged.emit(result)
 
     def reset(self):
-        """Clear the panel: no exposures, nothing displayed."""
+        """
+        Clear the panel of exposures: none listed, and none displayed.  The
+        finding chart, if any, is kept (see :meth:`set_finding_chart`), and
+        stays displayed if it was.
+        """
         self._results = []
         self._latest_result = None
         self._current = None
-        self._data_shape = None
         self._pointing_offset = None
         self._star_boxes = None
         self.exposure_combo.blockSignals(True)
         self.exposure_combo.clear()
+        if self._chart is not None:
+            self.exposure_combo.addItem(self._chart.label)
         self.exposure_combo.blockSignals(False)
         self._hide_readout()
-        self.ax.clear()
-        self.canvas.draw_idle()
+        if self._showing_chart:
+            self._render(reset_view=False)
+        else:
+            self._data_shape = None
+            self.ax.clear()
+            self.canvas.draw_idle()
+        self.displayedResultChanged.emit(None)
+
+    @property
+    def finding_chart(self):
+        """The finding chart (see :meth:`set_finding_chart`), or None."""
+        return self._chart
+
+    @property
+    def showing_finding_chart(self):
+        """Whether the finding chart is displayed."""
+        return self._showing_chart
+
+    def set_finding_chart(self, chart):
+        """
+        Add (or replace) the finding chart, the first entry in the exposure
+        drop-down (labeled with :attr:`~nickel_focus.finding_chart.FindingChart.label`),
+        and display it.  It stays until replaced, whatever else is cleared
+        (see :meth:`reset`).
+
+        Parameters
+        ----------
+        chart : :class:`~nickel_focus.finding_chart.FindingChart`
+            The chart.
+        """
+        self.exposure_combo.blockSignals(True)
+        if self._chart is None:
+            self.exposure_combo.insertItem(0, chart.label)
+        else:
+            self.exposure_combo.setItemText(0, chart.label)
+        self.exposure_combo.setCurrentIndex(0)
+        self.exposure_combo.blockSignals(False)
+        self._chart = chart
+        self.show_finding_chart()
+
+    def show_finding_chart(self):
+        """
+        Display the finding chart (North up, East left, with the CCD's field
+        boxed at its center), resetting to a fit-to-view zoom.  The keys that
+        act on stars ('m', 'a', 'd', 'p') are ignored while it's displayed,
+        since it isn't one of the exposures.
+        """
+        if self._chart is None:
+            return
+        self._current = None
+        self._showing_chart = True
+        self._update_key_indicator()
+        self._zoom = 1.0
+        self._render(reset_view=True)
+        self.displayedResultChanged.emit(None)
+
+    def _displaying(self):
+        """Whether anything (an exposure or the finding chart) is displayed."""
+        return self._current is not None or self._showing_chart
+
+    def _chart_entries(self):
+        """The number of finding-chart entries (0 or 1) before the exposures in the drop-down."""
+        return 0 if self._chart is None else 1
 
     def recenter(self):
         """Reset to a fit-to-view zoom (the 'r' key)."""
@@ -468,7 +712,7 @@ class ImagePanel(QtWidgets.QWidget):
     def set_zoom(self, zoom):
         """Set the display magnification (``1.0`` fits the whole frame)."""
         self._zoom = max(1.0, float(zoom))
-        if self._current is not None:
+        if self._displaying():
             self._update_scrollbar_ranges()
             self._apply_view_limits()
             self.canvas.draw_idle()
@@ -481,6 +725,10 @@ class ImagePanel(QtWidgets.QWidget):
         :attr:`~nickel_focus.gui.views.image_panel.ImagePanel.exposure_combo`
         ``currentIndexChanged`` signal: display the newly picked entry.
         """
+        if self._chart is not None and index == 0:
+            self.show_finding_chart()
+            return
+        index -= self._chart_entries()
         if 0 <= index < len(self._results):
             self._show_result_preserving_view(self._results[index])
 
@@ -491,7 +739,7 @@ class ImagePanel(QtWidgets.QWidget):
         ``currentTextChanged`` signal: re-render with the new stretch.
         """
         self._stretch_name = name
-        if self._current is not None:
+        if self._displaying():
             self._render(reset_view=False)
 
     def _on_scroll(self, _value):
@@ -505,7 +753,7 @@ class ImagePanel(QtWidgets.QWidget):
         "intentionally unused."
         """
         self._hide_readout()
-        if self._current is not None:
+        if self._displaying():
             self._apply_view_limits()
             self.canvas.draw_idle()
 
@@ -515,7 +763,7 @@ class ImagePanel(QtWidgets.QWidget):
         over the canvas): zoom in/out, anchored on the cursor (see
         :meth:`~nickel_focus.gui.views.image_panel.ImagePanel._zoom_at`).
         """
-        if event.inaxes != self.ax or self._current is None:
+        if event.inaxes != self.ax or not self._displaying():
             return
         if event.button == 'up':
             factor = 1.2
@@ -573,7 +821,10 @@ class ImagePanel(QtWidgets.QWidget):
             'm': self.sourceSelected, 'a': self.starAdded, 'd': self.starRemoved,
             'p': self.pointingStarSelected,
         }
-        if event.key not in signals or not self._selection_enabled or event.inaxes != self.ax:
+        if (
+            event.key not in signals or not self._selection_enabled or self._showing_chart
+            or event.inaxes != self.ax
+        ):
             return
         if event.xdata is None or event.ydata is None:
             return
@@ -584,16 +835,24 @@ class ImagePanel(QtWidgets.QWidget):
         The pixel-value readout's text for data coordinates ``(xdata,
         ydata)``: ``'x, y: value'``, with the 0-based pixel containing that
         point and its raw value, or just ``'x, y'`` if the displayed exposure
-        has no raw data.  None if nothing is displayed or the point is off the
-        image.
+        has no raw data.  On the finding chart, instead, the telescope offset
+        (to the nearest arcsecond) that would bring the target to the CCD's
+        center if the center of an exposure falls under the pointer, e.g.
+        ``'Offset by 245″ W, 120″ N'`` (see
+        :meth:`~nickel_focus.finding_chart.FindingChart.offset_to_target`).
+        None if nothing is displayed or the point is off the image.
         """
-        if self._current is None or xdata is None or ydata is None:
+        if not self._displaying() or xdata is None or ydata is None:
             return None
         # imshow centers pixel (i, j) on the integer coordinates (i, j).
         col, row = round(xdata), round(ydata)
-        ny, nx = self._current.frame.shape
+        data = self._chart.data if self._showing_chart else self._current.frame
+        ny, nx = data.shape
         if not (0 <= col < nx and 0 <= row < ny):
             return None
+        if self._showing_chart:
+            east, north = self._chart.offset_to_target(xdata, ydata)
+            return f'Offset by {pointing.offset_text(east, north, decimals=0)}'
         if self._current.raw is None:
             return f'{col}, {row}'
         return f'{col}, {row}: {self._current.raw[row, col]:.7g}'
@@ -660,16 +919,32 @@ class ImagePanel(QtWidgets.QWidget):
         self.ax.set_xticks([])
         self.ax.set_yticks([])
 
-        if result is None:
+        if not self._displaying():
             self.canvas.draw_idle()
             return
 
-        data = result.frame
+        data = self._chart.data if self._showing_chart else result.frame
         normalize = self.STRETCHES[self._stretch_name](data)
         # Row 0 at the top (with the y-axis inverted in _apply_view_limits),
         # which puts North up and East to the left on the sky.
         self.ax.imshow(data, cmap='gray', origin='upper', norm=normalize)
 
+        if self._showing_chart:
+            self._draw_ccd_box()
+        else:
+            self._draw_result_overlays(result, data)
+
+        if reset_view:
+            self._data_shape = data.shape
+            self._update_scrollbar_ranges()
+        self._apply_view_limits()
+        self.canvas.draw_idle()
+
+    def _draw_result_overlays(self, result, data):
+        """
+        Draw an exposure's selected-star boxes and, if it applies to this
+        exposure, the pending pointing offset.
+        """
         stars = None if self._star_boxes is None else self._star_boxes.get(result.exposure)
         if stars is None:
             # Its own measured source; an exposure that couldn't be measured
@@ -682,11 +957,27 @@ class ImagePanel(QtWidgets.QWidget):
         if offset is not None and pointing.image_center(data.shape) == offset.center:
             self._draw_pointing_offset(offset)
 
-        if reset_view:
-            self._data_shape = data.shape
-            self._update_scrollbar_ranges()
-        self._apply_view_limits()
-        self.canvas.draw_idle()
+    def _draw_ccd_box(self):
+        """
+        Draw the CCD's field of view centered on the finding chart's target
+        (see :meth:`~nickel_focus.finding_chart.FindingChart.ccd_box`), with a
+        small cross at the target.
+        """
+        x, y, size = self._chart.ccd_box()
+        color = self.CCD_BOX_COLOR
+        self.ax.add_patch(patches.Rectangle(
+            (x - size / 2, y - size / 2), size, size, linewidth=1.5, edgecolor=color,
+            facecolor='none'
+        ))
+        self.ax.plot(
+            [x], [y], marker='+', markersize=14, markeredgecolor=color, markeredgewidth=1.5,
+            linestyle='none'
+        )
+        # Above the box's top-left corner: y increases downward on screen.
+        self.ax.annotate(
+            'CCD field', (x - size / 2, y - size / 2), xytext=(0, 3),
+            textcoords='offset points', color=color, fontsize=10, ha='left', va='bottom'
+        )
 
     def _draw_star_box(self, centroid, fwhm, is_outlier):
         """

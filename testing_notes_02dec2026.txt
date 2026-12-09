@@ -1,0 +1,70 @@
+
+Dec 2 2026:
+
+--- 0 ---
+
+kpython3 -m show_state
+
+--- 1A ---
+
+kpython3 -m guide_gui_test
+
+--- 1B ---
+
+kpython3 -m watch_keywords --set motion
+kpython3 -m check_precession --ra 20:20:00 --dec +38:00:00 --go
+
+    If this raises, try: modify -s nickelpoco POCRAD=20:20:00.00
+
+kpython3 -m watch_keywords --set motion
+kpython3 -m check_precession --ra 20:45:00 --dec +35:00:00 --refactor a --go
+
+kpython3 -m watch_keywords --set motion
+kpython3 -m check_precession --ra 20:45:00 --dec +35:00:00 --refactor a --go
+
+kpython3 -m watch_keywords --set motion
+kpython3 -m check_precession --ra 20:20:00 --dec +38:00:00 --refactor b --go
+
+kpython3 -m watch_keywords --set motion
+In the observer GUI, offset 10″ E. Then
+kpython3 -m check_precession --ra 20:45:00 --dec +35:00:00 --refactor a --go
+
+kpython3 -m watch_keywords --set motion
+kpython3 -m check_precession --ra 20:30:00 --dec -00:30:00 --refactor a --go
+kpython3 -m show_state
+kpython3 -m check_precession --ra 20:45:00 --dec +35:00:00 --refactor a --go
+
+kpython3 -m watch_keywords --set motion
+modify -s nickelpoco POCMVFIN=1
+kpython3 -m check_precession --ra 20:45:00 --dec +35:00:00 --refactor a --go
+
+--- 1C ---
+
+kpython3 -m watch_keywords --set motion
+kpython3 -m check_guider_offset --east 10 --refactor --undo --go
+
+kpython3 -m watch_keywords --set motion
+kpython3 -m check_guider_offset --east 0 --north 10 --refactor --undo --go
+
+kpython3 -m watch_keywords --set motion
+kpython3 -m check_guider_offset --east 5 --north 5 --refactor --undo --go
+
+kpython3 -m watch_keywords --set motion
+kpython3 -m check_guider_offset --east 10 --mark --undo --go
+
+--- 1D ---
+
+kpython3 -m watch_keywords --set focus
+kpython3 -m check_secondary_unlock --go
+
+--- 1E ---
+
+1. `kpython3 -m show_state`. Compare POCGDX/POCGDY with the 0.2 baseline:
+   - Each mark–undo pair should cancel.
+   - A difference of more than about 1″ means the pointing zero point has
+     moved. Note it; the on-sky pointing check in Part 4 will show it.
+2. Copy `tools/telescope/logs/*.log` from today, plus the notes file, to
+   `/Users/westfall/Work/Lick/Nickel/testing_logs/`.
+
+
+
