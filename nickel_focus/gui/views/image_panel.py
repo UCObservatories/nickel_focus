@@ -61,11 +61,11 @@ class ElidingComboBox(QtWidgets.QComboBox):
 CROSSHAIR_SIZE = 25
 """The red crosshair pointer's size, in (logical) pixels; odd, so it has a center pixel."""
 
-CROSSHAIR_WIDTH = 1
+CROSSHAIR_WIDTH = 2
 """The width of the red crosshair's lines, in (logical) pixels."""
 
-CROSSHAIR_COLOR = '#ff2020'
-"""The red crosshair pointer's color."""
+CROSSHAIR_COLOR = '#ff0000'
+"""The red crosshair pointer's color: pure red, drawn fully opaque."""
 
 CROSSHAIR_GAP = 3
 """
@@ -101,14 +101,16 @@ def crosshair_cursor(device_pixel_ratio=1.):
     pixmap = QtGui.QPixmap(size, size)
     pixmap.fill(QtCore.Qt.GlobalColor.transparent)
     painter = QtGui.QPainter(pixmap)
+    # Every pixel drawn fully opaque: no antialiased (partly transparent) edges.
+    painter.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing, False)
     pen = QtGui.QPen(QtGui.QColor(CROSSHAIR_COLOR))
     pen.setWidthF(CROSSHAIR_WIDTH * scale)
     pen.setCapStyle(QtCore.Qt.PenCapStyle.FlatCap)
     painter.setPen(pen)
-    # The middle of the center pixel (the hot spot), so the lines cover
-    # whole pixels.
+    # Centered so the lines cover whole pixels: those starting at the hot
+    # spot (the center pixel), CROSSHAIR_WIDTH of them.
     hot = CROSSHAIR_SIZE // 2
-    middle = (hot + 0.5) * scale
+    middle = (hot + CROSSHAIR_WIDTH / 2) * scale
     gap = (CROSSHAIR_GAP + 0.5) * scale
     for start, end in ((0, middle - gap), (middle + gap, size)):
         painter.drawLine(QtCore.QPointF(start, middle), QtCore.QPointF(end, middle))

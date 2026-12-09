@@ -853,7 +853,7 @@ def test_the_frame_is_gray_while_something_runs(qapp):
 
 
 @pytest.mark.parametrize('ratio', [1., 2.])
-def test_the_crosshair_is_red_thin_and_centered_on_its_hot_spot(qapp, ratio):
+def test_the_crosshair_is_opaque_red_and_centered_on_its_hot_spot(qapp, ratio):
     cursor = crosshair_cursor(ratio)
     image = cursor.pixmap().toImage()
     scale = int(ratio)
@@ -869,12 +869,15 @@ def test_the_crosshair_is_red_thin_and_centered_on_its_hot_spot(qapp, ratio):
         """The color at logical pixel (x, y)."""
         return image.pixelColor(x * scale, y * scale)
 
-    arm = color(1, hot.y())
-    assert (arm.red(), arm.green(), arm.blue(), arm.alpha()) == (255, 32, 32, 255), \
-        'the arms should be red, through the hot spot\'s row'
-    assert color(hot.x(), 1).alpha() == 255, 'the vertical arm should pass through the hot spot'
-    assert color(1, hot.y() - 1).alpha() == 0 and color(1, hot.y() + 1).alpha() == 0, \
-        'the lines should be one pixel thick'
+    for x, y in ((1, hot.y()), (1, hot.y() + 1), (hot.x(), 1), (hot.x() + 1, 1)):
+        arm = color(x, y)
+        assert (arm.red(), arm.green(), arm.blue(), arm.alpha()) == (255, 0, 0, 255), \
+            'the arms should be pure, fully opaque red, through the hot spot'
+    drawn = [image.pixelColor(x, y).alpha() for x in range(image.width())
+             for y in range(image.height())]
+    assert set(drawn) == {0, 255}, 'every pixel should be either fully opaque or empty'
+    assert color(1, hot.y() - 1).alpha() == 0 and color(1, hot.y() + 2).alpha() == 0, \
+        'the lines should be two pixels thick'
     assert color(hot.x(), hot.y()).alpha() == 0 and color(hot.x() + 2, hot.y()).alpha() == 0, \
         'the pixel pointed at, and the gap around it, should not be hidden'
     assert color(1, 1).alpha() == 0, 'only the crosshair should be drawn'
