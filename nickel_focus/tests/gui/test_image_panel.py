@@ -1010,3 +1010,48 @@ def test_the_frame_is_gray_on_the_chart(qapp, focus_sweep):
     panel.add_result(_step_results(focus_sweep)[0], show=True)
     assert _shows(panel, 'active'), 'back on an exposure, every key should work again'
     window.close()
+
+
+def test_clearing_the_finding_chart_shows_the_latest_exposure(qapp, focus_sweep):
+    results = _step_results(focus_sweep)
+    panel = ImagePanel()
+    shown = []
+    panel.displayedResultChanged.connect(shown.append)
+    panel.add_result(results[1])
+    panel.add_result(results[0])
+    panel.set_finding_chart(_finding_chart())
+
+    panel.clear_finding_chart()
+
+    assert panel.finding_chart is None and not panel.showing_finding_chart, \
+        'the chart should be gone'
+    assert _combo_texts(panel) == [panel.exposure_label(r) for r in results[:2]], \
+        'only the exposures should remain listed'
+    assert panel.current_result is results[0] and shown[-1] is results[0], \
+        'the most recently added exposure should be displayed instead'
+    assert panel.exposure_combo.currentIndex() == 0, 'the drop-down should select it'
+
+
+def test_clearing_the_only_finding_chart_shows_nothing(qapp, focus_sweep):
+    panel = ImagePanel()
+    panel.set_finding_chart(_finding_chart())
+
+    panel.clear_finding_chart()
+
+    assert panel.current_result is None and not panel.showing_finding_chart, \
+        'with no exposures, nothing should be displayed'
+    assert panel.exposure_combo.count() == 0, 'the drop-down should be empty'
+    panel.clear_finding_chart()  # nothing to clear: no error
+
+
+def test_a_hidden_finding_chart_is_cleared_without_changing_the_display(qapp, focus_sweep):
+    results = _step_results(focus_sweep)
+    panel = ImagePanel()
+    panel.set_finding_chart(_finding_chart())
+    panel.add_result(results[0], show=True)
+
+    panel.clear_finding_chart()
+
+    assert panel.current_result is results[0], 'the displayed exposure should stay displayed'
+    assert panel.exposure_combo.currentText() == panel.exposure_label(results[0]), \
+        'the drop-down should still select it'

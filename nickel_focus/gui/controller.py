@@ -22,7 +22,7 @@ from nickel_focus.services import NickelPoco, NSciCam, ktl_available
 from nickel_focus.services.nscicam import ExposureConfig
 from nickel_focus.gui.ktl_bridge import KTLBridge
 from nickel_focus.gui.log_handler import QtLogHandler
-from nickel_focus.finding_chart import CCD_FIELD, FINDING_CHART_SIZE
+from nickel_focus.finding_chart import CCD_FIELD, FINDING_CHART_SIZE, sky_text
 from nickel_focus.gui.model.finding_chart_worker import FindingChartWorker
 from nickel_focus.gui.model.focus_worker import FocusWorker
 from nickel_focus.gui.model.mark_centered_worker import MarkCenteredWorker
@@ -557,7 +557,10 @@ class Controller(QtCore.QObject):
         field's stars are unrelated to the old pixel position.  It also queues
         the images and measurements to be cleared when the next image arrives
         (see :meth:`~nickel_focus.gui.controller.Controller._queue_clear`),
-        whether or not the move succeeds.
+        whether or not the move succeeds.  A finding chart of a different
+        target (see
+        :meth:`~nickel_focus.gui.controller.Controller._remove_finding_chart_for_another_target`)
+        is removed at once.
         """
         if self._busy():
             return  # hardware exclusivity: something is already running
@@ -573,6 +576,7 @@ class Controller(QtCore.QObject):
         self._clear_marked_source()
         self._clear_pointing_offset()
         self._queue_clear('Move to Target')
+        self._remove_finding_chart_for_another_target(target)
         # Offsets applied to the last target say nothing about the next one.
         self._last_applied_offset = None
         # A new target clears any relative offset, so there's nothing to mark.
@@ -625,6 +629,23 @@ class Controller(QtCore.QObject):
         self._set_running(True)
         self.window.control_panel.set_finding_chart_progress(True)
         self.chart_worker.start()
+
+    def _remove_finding_chart_for_another_target(self, target):
+        """
+        Remove the image panel's finding chart if it's of a different target:
+        one more than :attr:`MAX_TARGET_OFFSET_ARCMIN` from ``target`` (a
+        :class:`~astropy.coordinates.SkyCoord`, the new target).  A chart of
+        the same target (e.g. when it's acquired again) is kept.
+        """
+        chart = self.window.image_panel.finding_chart
+        if chart is None:
+            return
+        distance = chart.target.separation(target).to_value('arcmin')
+        if distance <= self.MAX_TARGET_OFFSET_ARCMIN:
+            return
+        self.window.image_panel.clear_finding_chart()
+        log.info(f'Removed the finding chart for {chart.name or sky_text(chart.target)}: the new '
+                 f'target is {distance:.1f}′ away.')
 
     def _on_chart_finished(self, chart):
         """

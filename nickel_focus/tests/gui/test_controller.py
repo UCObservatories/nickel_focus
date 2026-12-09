@@ -2556,3 +2556,38 @@ def test_the_finding_chart_survives_clearing(qapp, fake_hardware, fake_skyview):
 
     assert window.image_panel.finding_chart is not None, 'clearing should keep the chart'
     assert window.image_panel.exposure_combo.count() == 1, 'only the chart should remain listed'
+
+
+def _chart_then_move(controller, window, ra_text, dec_text):
+    """Get a finding chart for Pointing22, then start a move to ``(ra_text, dec_text)``."""
+    window.control_panel.show_nearest_target('22:29:10.10', '+26:45:47.8', 'Pointing22')
+    controller.get_finding_chart('22:29:10.10', '+26:45:47.8')
+    _wait_for_chart_worker(controller)
+    controller.move_to_target(ra_text, dec_text)
+    _wait_for_slew_worker(controller)
+
+
+def test_moving_to_another_target_removes_the_finding_chart(qapp, fake_hardware, fake_skyview):
+    window = MainWindow()
+    controller = Controller(window)
+
+    _chart_then_move(controller, window, '22:40:00.00', '+27:00:00')  # a different target
+
+    assert window.image_panel.finding_chart is None, \
+        "a move to a different target should remove the old target's chart"
+    assert window.image_panel.exposure_combo.count() == 0, 'its entry should be gone'
+    assert 'Removed the finding chart for Pointing22: the new target is' in _log_text(window), \
+        'the removal should be logged'
+
+
+def test_acquiring_the_same_target_again_keeps_the_finding_chart(qapp, fake_hardware,
+                                                                 fake_skyview):
+    window = MainWindow()
+    controller = Controller(window)
+
+    # 30 arcsec from the chart's center: the same target, within 2 arcmin.
+    _chart_then_move(controller, window, '22:29:10.10', '+26:46:17.8')
+
+    assert window.image_panel.finding_chart is not None, \
+        'acquiring the same target again should keep its chart'
+    assert 'Removed the finding chart' not in _log_text(window), 'nothing should be removed'
